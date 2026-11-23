@@ -15,7 +15,11 @@ import '../../services/social_session.dart';
 import 'match_chat_sheet.dart';
 import 'board_view.dart';
 
-/// Conventional flat die face. The button and engine retain their existing flow.
+/// The one actionable die. It sits beside the current player's round photo
+/// only (FR-033) and is the roll control: tapping it rolls — there is no
+/// separate roll button. Pips are large and high-contrast so the result is
+/// readable at a glance, and a tap plays a short tumble before the face
+/// settles on the rolled value.
 class _DiePips extends CustomPainter {
   const _DiePips(this.value);
   final int value;
@@ -30,7 +34,7 @@ class _DiePips extends CustomPainter {
     for (final point in points) {
       canvas.drawCircle(
         Offset(point.dx * size.width, point.dy * size.height),
-        size.width * .075,
+        size.width * .105,
         Paint()..color = navy,
       );
     }
@@ -68,13 +72,32 @@ class GameScreen extends StatefulWidget {
   State<GameScreen> createState() => _GameScreenState();
 }
 
-class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
+class _GameScreenState extends State<GameScreen>
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   late MatchState state = widget.initial;
   int? selectedRoll;
   final _dieAnchor = GlobalKey();
   final _scrollViewport = GlobalKey();
   final _aiRandom = Random.secure();
   Timer? _aiTimer;
+
+  /// Short die tumble (one-shot, ~240ms): the face cycles while the die
+  /// wobbles, then settles on the rolled value. The roll itself is applied
+  /// immediately on tap, so the tumble never delays the game or a test.
+  late final AnimationController _tumble = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 240),
+  );
+  Timer? _tumbleTimer;
+  Timer? _faceTimer;
+  int? _dieFace;
+  bool _rolling = false;
+
+  /// One-shot pulse on the avatar of the player whose turn just started.
+  late final AnimationController _turnPulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 500),
+  );
   bool _suspended = false;
   late String _adMatchId = widget.online?.snapshot.matchId ?? _actionId();
   String? _adRecordedFor;
@@ -102,6 +125,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _tumbleTimer?.cancel();
+    _faceTimer?.cancel();
+    _tumble.dispose();
+    _turnPulse.dispose();
     _social?.removeListener(_socialChanged);
     _social?.dispose();
     widget.online?.removeListener(_serverChanged);
@@ -174,7 +201,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
 
   void _revealRollControl() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !state.canRoll) return;
+      if (!mounted ||
+          (!state.canRoll && state.phase != TurnPhase.turnComplete)) {
+        return;
+      }
       final dieContext = _dieAnchor.currentContext;
       final die = dieContext?.findRenderObject();
       final viewport = _scrollViewport.currentContext?.findRenderObject();
@@ -206,10 +236,97 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     _apply(LudoRules.roll(state, widget.rollDice(), actor: state.active.color));
   }
 
-  void _move(int token, int version) {
+  /// A human tapping the die: the roll is consumed and applied at once, and
+  /// the die only tumbles visually for ~240ms. The `_rolling` guard makes a
+  /// queued double-tap consume exactly one roll.
+  void _rollHuman(int version) {
+    if (_rolling || state.version != version || !state.canRoll) return;
+    if (widget.online != null) {
+      if (_canRoll) widget.online!.send('roll', actionId: _actionId());
+      return;
+    }
+    final value = widget.rollDice();
+    _startTumble();
+    _apply(LudoRules.roll(state, value, actor: state.active.color));
+  }
+
+  /// Tap-the-die handoff (FR-062): one tap on the next player's die accepts
+  /// the handoff and rolls for them. The handoff card stays visible until
+  /// the tap, so the next human is still identified before they roll; AI
+  /// seats are never accepted by tap — the AI timer handles them.
+  void _acceptAndRollHuman(int version) {
+    if (_rolling ||
+        state.version != version ||
+        state.phase != TurnPhase.turnComplete) {
+      return;
+    }
+    if (state.active.seatType == SeatType.ai) return;
+    if (widget.online != null) {
+      if (!_onlineAvailable ||
+          widget.online!.localColor != state.active.color) {
+        return;
+      }
+      // Mirror the old Ready action: accept the handoff locally, then ask
+      // the server to roll. The server stays authoritative for the result.
+      _apply(LudoRules.ready(state, actor: state.active.color));
+      widget.online!.send('roll', actionId: _actionId());
+      return;
+    }
+    final value = widget.rollDice();
+    _startTumble();
+    final readied = LudoRules.ready(state, actor: state.active.color);
+    _apply(LudoRules.roll(readied, value, actor: state.active.color));
+  }
+
+  void _startTumble() {
+    _tumbleTimer?.cancel();
+    _faceTimer?.cancel();
+    setState(() {
+      _rolling = true;
+      _dieFace = 1 + _aiRandom.nextInt(6);
+    });
+    _tumble.forward(from: 0);
+    _faceTimer = Timer.periodic(const Duration(milliseconds: 60), (_) {
+      if (!mounted) return;
+      setState(() => _dieFace = 1 + _aiRandom.nextInt(6));
+    });
+    _tumbleTimer = Timer(const Duration(milliseconds: 240), () {
+      _faceTimer?.cancel();
+      _faceTimer = null;
+      if (!mounted) return;
+      setState(() {
+        _rolling = false;
+        _dieFace = null;
+      });
+    });
+  }
+
+  /// The die beside a player, when it is actionable for that player.
+  /// Returns null for AI seats (the AI timer rolls for them) and for anyone
+  /// whose turn it is not. In a handoff the die is the accept-and-roll
+  /// control; while rolling it is the roll control.
+  VoidCallback? _dieAction(PlayerState player, int actionVersion) {
+    if (player.seatType != SeatType.human ||
+        state.active.color != player.color ||
+        !_onlineAvailable) {
+      return null;
+    }
+    if (state.phase == TurnPhase.turnComplete) {
+      if (widget.online != null &&
+          widget.online!.localColor != state.active.color) {
+        return null;
+      }
+      return () => _acceptAndRollHuman(actionVersion);
+    }
+    if (!state.canRoll || !_canRoll) return null;
+    return () => _rollHuman(actionVersion);
+  }
+
+  void _move(int token, int version, {int? rollId}) {
+    final effectiveRoll = rollId ?? selectedRoll;
     if (state.version != version ||
-        selectedRoll == null ||
-        !legalTokens.contains(token)) {
+        effectiveRoll == null ||
+        !LudoRules.legalTokens(state, effectiveRoll).contains(token)) {
       return;
     }
     if (widget.online != null) {
@@ -217,7 +334,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         widget.online!.send(
           'move',
           actionId: _actionId(),
-          rollId: selectedRoll,
+          rollId: effectiveRoll,
           token: token,
         );
       }
@@ -226,11 +343,36 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     _apply(
       LudoRules.move(
         state,
-        rollId: selectedRoll!,
+        rollId: effectiveRoll,
         token: token,
         actor: state.movementOwner.color,
       ),
     );
+  }
+
+  /// A tap on a board token (FR-032/070). The token moves with the selected
+  /// pending number when it can, otherwise with the first pending number it
+  /// can legally use; a token that cannot move with any pending number does
+  /// nothing — no error, no popup.
+  void _moveToken(PlayerColor color, int token, int version) {
+    if (state.version != version ||
+        state.phase != TurnPhase.movement ||
+        color != state.movementOwner.color) {
+      return;
+    }
+    final rollId =
+        selectedRoll != null &&
+            LudoRules.legalTokens(state, selectedRoll!).contains(token)
+        ? selectedRoll!
+        : state.pending
+              .where(
+                (roll) =>
+                    LudoRules.legalTokens(state, roll.id).contains(token),
+              )
+              .map((roll) => roll.id)
+              .firstOrNull;
+    if (rollId == null) return;
+    _move(token, version, rollId: rollId);
   }
 
   bool get _onlineAvailable =>
@@ -292,9 +434,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         icon: Icon(_social!.speakerOn ? Icons.volume_up : Icons.volume_off))),
     ]);
 
-  Set<int> get legalTokens => selectedRoll == null || !_canMove
-      ? {}
-      : LudoRules.legalTokens(state, selectedRoll!).toSet();
+  /// Tokens that can legally move with any pending number (FR-032/070).
+  /// The board grows and glows exactly these tokens; tapping one moves it.
+  Set<int> get legalTokens {
+    if (!_canMove || state.phase != TurnPhase.movement) return {};
+    return {
+      for (final roll in state.pending)
+        ...LudoRules.legalTokens(state, roll.id),
+    };
+  }
   void _save() {
     if (widget.online != null) return;
     final future = widget.onStateChanged?.call(state);
@@ -313,6 +461,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     if (state.phase == TurnPhase.finished && next.phase != TurnPhase.finished) {
       _adMatchId = _actionId();
     }
+    final seatChanged = next.activeSeat != state.activeSeat;
     setState(() {
       state = next;
       if (!state.pending.any((r) => r.id == selectedRoll) ||
@@ -320,7 +469,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
               LudoRules.legalTokens(state, selectedRoll!).isEmpty)) {
         selectedRoll = null;
       }
+      // One pending number needs no picking: it is the number in play, so a
+      // tap on a glowing token moves it straight away.
+      if (state.phase == TurnPhase.movement && state.pending.length == 1) {
+        selectedRoll = state.pending.single.id;
+      }
     });
+    if (seatChanged) {
+      _turnPulse.forward(from: 0);
+    }
     _save();
     _recordResult();
   }
@@ -428,8 +585,14 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                 key: const ValueKey('gameplay-capture'),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    if (state.canRoll) _revealRollControl();
+                    if (state.canRoll ||
+                        state.phase == TurnPhase.turnComplete) {
+                      _revealRollControl();
+                    }
                     final width = constraints.maxWidth - 32;
+                    // The board version is captured at build time so a
+                    // queued double-tap on a token cannot spend two rolls.
+                    final boardVersion = state.version;
                     // Reserve space for both profiles and a normal movement batch.
                     // Larger text and unusually long batches remain scrollable.
                     final minimumBoardFraction = constraints.maxHeight < 600
@@ -475,6 +638,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                                 key: const ValueKey('ludo-board'),
                                 state: state,
                                 legalTokens: legalTokens,
+                                onTokenTap: (color, token) =>
+                                    _moveToken(color, token, boardVersion),
                               ),
                             ),
                           ),
@@ -559,7 +724,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     final actionVersion = state.version;
     final active = state.active.color == player.color;
     final paneWidth = MediaQuery.sizeOf(context).width.clamp(0.0, 480.0);
-    final maxIdentityWidth = compactSeats ? (paneWidth - 44) / 2 - 56 : 112.0;
+    // Compact rows hold the identity, the gap and the die side by side, so
+    // the identity may take at most the half-row minus the 56dp die, the
+    // 8dp gap and a 2dp slack. (The die grew 48 -> 56 in the tap-die change.)
+    final maxIdentityWidth = compactSeats ? (paneWidth - 44) / 2 - 66 : 112.0;
     final isLocal = widget.online?.localColor == player.color;
     final identityWidth = isLocal ? 132.0 : MediaQuery.textScalerOf(context)
         .scale(66).clamp(widget.online == null ? 66.0 : 82.0, maxIdentityWidth);
@@ -568,7 +736,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox(height:46, child:Stack(alignment:Alignment.center, clipBehavior:Clip.none, children:[Container(
+          SizedBox(height:46, child:Stack(alignment:Alignment.center, clipBehavior:Clip.none, children:[AnimatedBuilder(
+            animation: _turnPulse,
+            builder: (_, child) => Transform.scale(
+              scale: active
+                  ? 1 + .09 * sin(_turnPulse.value * pi)
+                  : 1,
+              child: child,
+            ),
+            child: Container(
             width: 46,
             height: 46,
             alignment: Alignment.center,
@@ -587,12 +763,20 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                 color: active ? const Color(0xFFFFE7A4) : gold,
                 width: 2,
               ),
-              boxShadow: const [
-                BoxShadow(
+              boxShadow: [
+                const BoxShadow(
                   color: Colors.black26,
                   offset: Offset(0, 3),
                   blurRadius: 5,
                 ),
+                // The player whose turn it is carries a gold glow, so the
+                // turn is visible without relying on colour alone (FR-034).
+                if (active)
+                  BoxShadow(
+                    color: gold.withValues(alpha: .55),
+                    blurRadius: 10,
+                    spreadRadius: 1,
+                  ),
               ],
             ),
             child: member?.avatarUrl != null
@@ -617,7 +801,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-          ), if (widget.online != null && !isLocal) Positioned(
+          )), if (widget.online != null && !isLocal) Positioned(
             left: identityWidth / 2 + 25, top:15,
             child:Tooltip(message:member?.micOn == true ? 'Mic On' : 'Mic Off',
               child:Icon(member?.micOn == true ? Icons.mic : Icons.mic_off,
@@ -644,40 +828,62 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         ],
       ),
     );
-    final die = Semantics(
-      key: active ? _dieAnchor : null,
-      button: true,
-      enabled: state.canRoll,
-      label:
-          'Roll for ${player.name}. ${state.lastRoll == 0 ? 'Not rolled' : 'Die ${state.lastRoll}'}',
-      child: Tooltip(
-        message: state.canRoll ? 'Roll dice' : 'Current die',
-        child: SizedBox(
-          width: 48,
-          height: 48,
-          child: FilledButton(
-            key: const ValueKey('roll-die'),
-            style: FilledButton.styleFrom(
-              padding: EdgeInsets.zero,
-              backgroundColor: ivory,
-              foregroundColor: navy,
-              disabledBackgroundColor: ivory,
-              disabledForegroundColor: navy,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-                side: const BorderSide(color: gold, width: 2),
-              ),
+    // The die is the roll control (FR-032/033/062): it sits beside the
+    // current player's round photo only, and tapping it rolls — in a
+    // handoff it accepts the handoff and rolls in the same tap. AI seats
+    // never get a tappable die; the AI timer rolls for them.
+    final dieAction = _dieAction(player, actionVersion);
+    final dieFace = _dieFace ?? state.lastRoll;
+    final dieButton = SizedBox(
+      width: 56,
+      height: 56,
+      child: FilledButton(
+        key: const ValueKey('roll-die'),
+        style: FilledButton.styleFrom(
+          padding: EdgeInsets.zero,
+          backgroundColor: ivory,
+          foregroundColor: navy,
+          disabledBackgroundColor: ivory,
+          disabledForegroundColor: navy,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(
+              color: dieAction != null ? const Color(0xFFFFE7A4) : gold,
+              width: dieAction != null ? 3 : 2,
             ),
-            onPressed: _canRoll && player.seatType == SeatType.human
-                ? () => _roll(actionVersion)
-                : null,
-            child: state.lastRoll == 0
-                ? const Icon(Icons.casino_outlined, size: 28)
-                : CustomPaint(
-                    size: const Size(32, 32),
-                    painter: _DiePips(state.lastRoll),
-                  ),
           ),
+        ),
+        onPressed: dieAction,
+        child: dieFace == 0
+            ? const Icon(Icons.casino_outlined, size: 32)
+            : CustomPaint(
+                size: const Size(40, 40),
+                painter: _DiePips(dieFace),
+              ),
+      ),
+    );
+    final die = AnimatedBuilder(
+      animation: _tumble,
+      builder: (_, child) {
+        final t = _tumble.value;
+        return Transform.rotate(
+          angle: sin(t * pi * 2) * .35 * (1 - t),
+          child: Transform.scale(
+            scale: 1 + .12 * sin(t * pi),
+            child: child,
+          ),
+        );
+      },
+      child: Semantics(
+        key: active ? _dieAnchor : null,
+        button: true,
+        enabled: dieAction != null,
+        label: dieAction != null
+            ? 'Tap the die to roll for ${player.name}'
+            : 'Die for ${player.name}. ${state.lastRoll == 0 ? 'Not rolled' : 'Die ${state.lastRoll}'}',
+        child: Tooltip(
+          message: dieAction != null ? 'Tap the die to roll' : 'Current die',
+          child: dieButton,
         ),
       ),
     );
@@ -736,7 +942,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       return Column(crossAxisAlignment:bottom ? CrossAxisAlignment.end : CrossAxisAlignment.start,children:[
         SizedBox(width:localWidth,child:Stack(clipBehavior:Clip.none,children:[
           SizedBox(width:132,child:identity),
-          if(active)Positioned(left:localWidth - 48,top:0,child:die),
+          if(active)Positioned(left:localWidth - 56,top:0,child:die),
         ])),
         SizedBox(width:localWidth,child:Align(alignment:Alignment.centerLeft,child:_localSocialControls())),
         statusContent,
@@ -773,118 +979,131 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       // FR-032 / FR-062 / UI-19: the handoff names the next player with a
       // round colour avatar and initial, their home/kill status in words
       // (never colour alone), the reason no move was possible, and — in
-      // Same Phone — a privacy cue before that player rolls. Rules behaviour
-      // is unchanged; only this state's presentation changed.
+      // Same Phone — a privacy cue before that player rolls. There is no
+      // separate Ready button: the next player taps the die beside their
+      // own photo (or this card) and the handoff is accepted and the die
+      // rolled in that one tap. AI seats are never accepted by tap.
       final next = state.active;
       final nextColor = playerColors[next.color]!;
-      return Column(
+      final nextHuman = next.seatType == SeatType.human &&
+          (widget.online == null ||
+              widget.online!.localColor == next.color);
+      return GestureDetector(
         key: const ValueKey('handoff-card'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                key: const ValueKey('handoff-avatar'),
-                width: 48,
-                height: 48,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: nextColor,
-                  border: Border.all(color: gold, width: 2),
-                ),
-                child: Text(
-                  next.name.characters.first.toUpperCase(),
-                  style: TextStyle(
-                    color: next.color == PlayerColor.yellow ? navy : ivory,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
+        behavior: HitTestBehavior.opaque,
+        onTap: nextHuman ? () => _acceptAndRollHuman(actionVersion) : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  key: const ValueKey('handoff-avatar'),
+                  width: 48,
+                  height: 48,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: nextColor,
+                    border: Border.all(color: gold, width: 2),
+                  ),
+                  child: Text(
+                    next.name.characters.first.toUpperCase(),
+                    style: TextStyle(
+                      color: next.color == PlayerColor.yellow ? navy : ivory,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Pass to ${next.name}',
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        color: navy,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Pass to ${next.name}',
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                          color: navy,
+                        ),
                       ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${next.color.name[0].toUpperCase()}${next.color.name.substring(1)} \u2022 ${next.finishedCount}/4 home \u2022 ${next.hasCaptured ? 'Home unlocked' : '1 kill to unlock Home'}',
+                        style: const TextStyle(
+                          color: navy,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.info_outline, color: navy, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    state.message,
+                    style: const TextStyle(
+                      color: navy,
+                      fontSize: 14,
+                      height: 1.35,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${next.color.name[0].toUpperCase()}${next.color.name.substring(1)} \u2022 ${next.finishedCount}/4 home \u2022 ${next.hasCaptured ? 'Home unlocked' : '1 kill to unlock Home'}',
+                  ),
+                ),
+              ],
+            ),
+            if (widget.online == null) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Pass the phone to ${next.name} \u2014 only ${next.name} rolls next.',
+                key: const ValueKey('handoff-privacy-cue'),
+                style: const TextStyle(
+                  color: navy,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+            if (nextHuman) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Icon(Icons.casino_outlined, color: navy, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Tap the die beside ${next.name} \u2014 or tap this card \u2014 to roll.',
                       style: const TextStyle(
                         color: navy,
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.info_outline, color: navy, size: 18),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  state.message,
-                  style: const TextStyle(
-                    color: navy,
-                    fontSize: 14,
-                    height: 1.35,
                   ),
-                ),
+                ],
               ),
             ],
-          ),
-          if (widget.online == null) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Pass the phone to ${next.name} \u2014 only ${next.name} rolls next.',
-              key: const ValueKey('handoff-privacy-cue'),
-              style: const TextStyle(
-                color: navy,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
           ],
-          const SizedBox(height: 12),
-          FilledButton(
-            key: const ValueKey('ready-turn'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              backgroundColor: navy,
-              foregroundColor: ivory,
-              side: const BorderSide(color: gold, width: 2),
-            ),
-            onPressed: state.active.seatType == SeatType.ai
-                ? null
-                : () {
-                    if (state.version == actionVersion &&
-                        state.phase == TurnPhase.turnComplete) {
-                      _apply(LudoRules.ready(state, actor: state.active.color));
-                    }
-                  },
-            child: const Text(
-              'Ready to roll',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-            ),
-          ),
-        ],
+        ),
       );
     }
+    // FR-032/034/070: tokens are moved by tapping them on the board — the
+    // legal ones grow and glow there. No token list is shown below the
+    // board. Pending numbers are only offered as a choice when more than
+    // one is waiting; a single pending number is already the number in play.
+    final inMovement = state.phase == TurnPhase.movement;
+    final captured = inMovement && state.message.startsWith('Capture!');
+    final finished = inMovement && state.message.startsWith('Token finished');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -900,7 +1119,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           child: Text(
             state.canRoll
                 ? '${state.active.name} • ${state.phase == TurnPhase.bonuses ? 'Bonus rolls' : 'Roll first'}'
-                : '${state.movementOwner.name} • Choose a number',
+                : inMovement && state.pending.length == 1
+                ? '${state.movementOwner.name} • Rolled ${state.pending.single.value} — tap a glowing token'
+                : '${state.movementOwner.name} • Choose a number, then tap a glowing token',
             style: const TextStyle(
               color: navy,
               fontSize: 16,
@@ -918,15 +1139,57 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
               fontWeight: FontWeight.w700,
             ),
           ),
+        if (captured || finished)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: gold,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        captured
+                            ? Icons.flash_on_rounded
+                            : Icons.flag_rounded,
+                        color: navy,
+                        size: 16,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        captured ? 'Captured!' : 'Token home!',
+                        style: const TextStyle(
+                          color: navy,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         Text(
           state.canRoll
               ? state.active.seatType == SeatType.ai
                     ? 'Computer is rolling.'
-                    : 'Tap your die. Finish all rolls before moving.'
+                    : 'Tap your die to roll. Finish all rolls before moving.'
+              : inMovement
+              ? 'Tap a glowing token on the board to move it.'
               : state.message,
           style: const TextStyle(color: navy, fontSize: 13, height: 1.35),
         ),
-        if (state.pending.isNotEmpty) ...[
+        if (state.pending.length > 1) ...[
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
@@ -964,55 +1227,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
             }).toList(),
           ),
         ],
-        if (state.phase == TurnPhase.movement) ...[
-          const SizedBox(height: 10),
-          const Text(
-            'Choose your token',
-            style: TextStyle(
-              color: navy,
-              fontWeight: FontWeight.w700,
-              fontSize: 14,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: List.generate(
-              4,
-              (token) => SizedBox(
-                width: 64,
-                height: 48,
-                child: FilledButton(
-                  key: ValueKey('token-${state.movementOwner.tokenId(token)}'),
-                  style: FilledButton.styleFrom(padding: EdgeInsets.zero),
-                  onPressed:
-                      _canMove &&
-                          legalTokens.contains(token) &&
-                          state.movementOwner.seatType == SeatType.human
-                      ? () => _move(token, actionVersion)
-                      : null,
-                  child: Text(
-                    state.movementOwner.tokenId(token),
-                    semanticsLabel:
-                        '${state.movementOwner.tokenId(token)}, ${_position(state.movementOwner.progress[token])}',
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
       ],
     );
   }
 
-  String _position(int p) => p == -1
-      ? 'in yard'
-      : p == 56
-      ? 'finished'
-      : p > 50
-      ? 'in home lane'
-      : 'on track';
   Widget _results() => SingleChildScrollView(
     padding: const EdgeInsets.all(24),
     child: Column(
