@@ -406,7 +406,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         }
       },
       child: PageShell(
-        title: 'GotiRaaj',
+        title: 'ludogame',
         dark: true,
         leading: IconButton(
           tooltip: 'Back',
