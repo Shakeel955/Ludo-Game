@@ -1,0 +1,12 @@
+{
+  "name": "ludo-authority-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.17",
+    "deno": "2.9.6"
+  }
+}

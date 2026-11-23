@@ -1,0 +1,27 @@
+name: ludo_mobile
+description: "A new Flutter project."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.11.1
+  flame: 1.38.2
+  supabase_flutter: 2.18.3
+  shared_preferences: 2.5.6
+  image: 4.13.1
+  image_picker: 1.2.4
+  livekit_client: 2.14.0
+  google_mobile_ads: 9.2.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

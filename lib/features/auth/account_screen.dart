@@ -1,0 +1,176 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/ludo_app.dart' show PageShell;
+import '../../services/account_gateway.dart';
+
+enum AccountForm { signIn, register, reset, updatePassword }
+
+class AccountScreen extends StatefulWidget {
+  const AccountScreen({
+    super.key,
+    required this.accounts,
+    this.initial = AccountForm.signIn,
+    this.successRoute = '/modes',
+  });
+  final AccountGateway accounts;
+  final AccountForm initial;
+  final String successRoute;
+  @override
+  State<AccountScreen> createState() => _AccountScreenState();
+}
+
+class _AccountScreenState extends State<AccountScreen> {
+  final email = TextEditingController(), password = TextEditingController();
+  final form = GlobalKey<FormState>();
+  late AccountForm current = widget.initial;
+  bool busy = false;
+  String? message;
+  @override
+  void dispose() {
+    email.dispose();
+    password.dispose();
+    super.dispose();
+  }
+
+  String get title => switch (current) {
+    AccountForm.signIn => 'Sign In',
+    AccountForm.register => 'Create Account',
+    AccountForm.reset => 'Reset Password',
+    AccountForm.updatePassword => 'New Password',
+  };
+  Future<void> submit() async {
+    if (busy || !widget.accounts.configured || !form.currentState!.validate()) {
+      return;
+    }
+    setState(() {
+      busy = true;
+      message = null;
+    });
+    try {
+      switch (current) {
+        case AccountForm.signIn:
+          await widget.accounts.signIn(email.text, password.text);
+        case AccountForm.register:
+          await widget.accounts.register(email.text, password.text);
+        case AccountForm.reset:
+          await widget.accounts.resetPassword(email.text);
+        case AccountForm.updatePassword:
+          await widget.accounts.updatePassword(password.text);
+      }
+      if (!mounted) return;
+      if (current == AccountForm.reset) {
+        setState(
+          () => message =
+              'If eligible, a reset link has been sent to your email.',
+        );
+      } else if (widget.accounts.userId == null) {
+        setState(() => message = 'Check your email to confirm your account.');
+      } else {
+        Navigator.pushReplacementNamed(context, widget.successRoute);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => message = 'Could not complete this request. Check your details or try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PageShell(
+    title: title,
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Form(
+        key: form,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!widget.accounts.configured)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 20),
+                child: Text(
+                  'Sign in is unavailable right now. Offline play is available.',
+                ),
+              ),
+            if (current != AccountForm.updatePassword)
+              TextFormField(
+                controller: email,
+                key: const ValueKey('account-email'),
+                keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.email],
+                decoration: const InputDecoration(labelText: 'Email'),
+                validator: (value) =>
+                    value != null &&
+                        RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+                            .hasMatch(value.trim())
+                    ? null
+                    : 'Enter a valid email.',
+              ),
+            if (current != AccountForm.reset) ...[
+              const SizedBox(height: 18),
+              TextFormField(
+                controller: password,
+                key: const ValueKey('account-password'),
+                obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                autofillHints: [
+                  current == AccountForm.signIn
+                      ? AutofillHints.password
+                      : AutofillHints.newPassword,
+                ],
+                decoration: const InputDecoration(labelText: 'Password'),
+                validator: (value) => value != null && value.length >= 6
+                    ? null
+                    : 'Use at least 6 characters.',
+              ),
+            ],
+            const SizedBox(height: 24),
+            if (message != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Semantics(liveRegion: true, child: Text(message!)),
+              ),
+            FilledButton(
+              onPressed: busy || !widget.accounts.configured ? null : submit,
+              child: Text(busy ? 'Please wait…' : title),
+            ),
+            if (current == AccountForm.signIn) ...[
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                        current = AccountForm.register;
+                        message = null;
+                      }),
+                child: const Text('Create Account'),
+              ),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                        current = AccountForm.reset;
+                        message = null;
+                      }),
+                child: const Text('Forgot Password?'),
+              ),
+            ] else if (current != AccountForm.updatePassword)
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                        current = AccountForm.signIn;
+                        message = null;
+                      }),
+                child: const Text('Back to Sign In'),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
