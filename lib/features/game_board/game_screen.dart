@@ -450,9 +450,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                         children: [
                           Text(
                             widget.online != null
-                                ? 'PRIVATE ROOM  •  ${state.mode == MatchMode.sathi ? 'SATHI SATHI' : 'INDIVIDUAL'}'
+                                ? 'PRIVATE ROOM  •  ${state.mode == MatchMode.sathi ? 'SATHI 2V2' : 'INDIVIDUAL'}'
                                 : state.mode == MatchMode.sathi
-                                ? 'SAME PHONE  •  SATHI SATHI'
+                                ? 'SAME PHONE  •  SATHI 2V2'
                                 : 'SAME PHONE  •  INDIVIDUAL',
                             textAlign: TextAlign.center,
                             style: TextStyle(
@@ -707,7 +707,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           Text(
             rank >= 0
                 ? '${_place(rank + 1)} place • Finished'
-                : '${player.finishedCount}/4 home\n${player.hasCaptured ? 'Home unlocked' : '1 kill required'}',
+                : '${player.finishedCount}/4 home${active ? ' \u2022 Your turn' : ''}\n${player.hasCaptured ? 'Home unlocked' : '1 kill to unlock Home'}',
             textAlign: bottom ? TextAlign.left : TextAlign.right,
             style: const TextStyle(
               color: Color(0xFFDFE6F2),
@@ -770,25 +770,105 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   Widget _controls() {
     final actionVersion = state.version;
     if (state.phase == TurnPhase.turnComplete) {
+      // FR-032 / FR-062 / UI-19: the handoff names the next player with a
+      // round colour avatar and initial, their home/kill status in words
+      // (never colour alone), the reason no move was possible, and — in
+      // Same Phone — a privacy cue before that player rolls. Rules behaviour
+      // is unchanged; only this state's presentation changed.
+      final next = state.active;
+      final nextColor = playerColors[next.color]!;
       return Column(
+        key: const ValueKey('handoff-card'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            'Pass to ${state.active.name}',
-            style: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: navy,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                key: const ValueKey('handoff-avatar'),
+                width: 48,
+                height: 48,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: nextColor,
+                  border: Border.all(color: gold, width: 2),
+                ),
+                child: Text(
+                  next.name.characters.first.toUpperCase(),
+                  style: TextStyle(
+                    color: next.color == PlayerColor.yellow ? navy : ivory,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pass to ${next.name}',
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: navy,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${next.color.name[0].toUpperCase()}${next.color.name.substring(1)} \u2022 ${next.finishedCount}/4 home \u2022 ${next.hasCaptured ? 'Home unlocked' : '1 kill to unlock Home'}',
+                      style: const TextStyle(
+                        color: navy,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.info_outline, color: navy, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  state.message,
+                  style: const TextStyle(
+                    color: navy,
+                    fontSize: 14,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (widget.online == null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Pass the phone to ${next.name} \u2014 only ${next.name} rolls next.',
+              key: const ValueKey('handoff-privacy-cue'),
+              style: const TextStyle(
+                color: navy,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            state.message,
-            style: const TextStyle(color: navy, fontSize: 14),
-          ),
+          ],
           const SizedBox(height: 12),
           FilledButton(
             key: const ValueKey('ready-turn'),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+              backgroundColor: navy,
+              foregroundColor: ivory,
+              side: const BorderSide(color: gold, width: 2),
+            ),
             onPressed: state.active.seatType == SeatType.ai
                 ? null
                 : () {
@@ -797,7 +877,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                       _apply(LudoRules.ready(state, actor: state.active.color));
                     }
                   },
-            child: const Text('Ready to roll'),
+            child: const Text(
+              'Ready to roll',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+            ),
           ),
         ],
       );
