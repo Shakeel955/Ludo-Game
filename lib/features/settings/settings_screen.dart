@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/ludo_app.dart' show PageShell;
+import '../game_board/board_view.dart' show ivory;
 import '../../services/settings_store.dart';
 
 /// Persistent Settings screen (FR-043 / UI-14).

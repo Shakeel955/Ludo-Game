@@ -327,27 +327,51 @@ class PageShell extends StatelessWidget {
               ),
             ),
           ),
-          body: DecoratedBox(
-            decoration: BoxDecoration(
-              color: dark ? null : ivory,
-              gradient: dark
-                  ? const LinearGradient(
+          // FR-043: a ListTile paints its background and ink splashes on
+          // its nearest Material ancestor. The old body was a DecoratedBox
+          // (ivory in light mode, a navy gradient in dark mode) sitting
+          // between every ListTile under PageShell and the Scaffold's
+          // Material, so Flutter 3.44+ reported "ListTile background color
+          // or ink splashes may be invisible" for the Settings toggles.
+          // The background is now painted by a Material instead, so no
+          // opaque DecoratedBox sits between a ListTile and its Material:
+          // light mode is the same flat ivory, dark mode keeps the same
+          // gradient behind a transparent Material (the documented
+          // pattern for a coloured/gradient ancestor).
+          body: dark
+              ? DecoratedBox(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                       colors: [Color(0xFF123566), Color(0xFF07172E)],
-                    )
-                  : null,
-            ),
-            child: SafeArea(
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  child: child,
+                    ),
+                  ),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: SafeArea(
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 480),
+                          child: child,
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              : Material(
+                  color: ivory,
+                  child: SafeArea(
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 480),
+                        child: child,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ),
         ),
       ),
     ),
