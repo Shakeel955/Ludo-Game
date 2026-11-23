@@ -125,11 +125,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required String subtitle,
     required bool value,
     required ValueChanged<bool> onChanged,
-  }) => SwitchListTile(
-    key: key,
-    title: Text(title),
-    subtitle: Text(subtitle),
-    value: value,
-    onChanged: onChanged,
-  );
+  }) =>
+      // The ListTile paints its background and ink splashes on its nearest
+      // Material ancestor. PageShell paints the screen background with a
+      // DecoratedBox (ivory), which sits between the Scaffold's Material
+      // and this tile and would hide those effects — Flutter 3.44+ reports
+      // that as "ListTile background color or ink splashes may be
+      // invisible." Giving each toggle its own Material in the same ivory
+      // keeps the premium look identical and gives the ink a surface.
+      Material(
+        color: ivory,
+        child: SwitchListTile(
+          key: key,
+          title: Text(title),
+          subtitle: Text(subtitle),
+          value: value,
+          onChanged: onChanged,
+        ),
+      );
 }
