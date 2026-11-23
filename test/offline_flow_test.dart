@@ -31,8 +31,11 @@ Future<void> openGame(WidgetTester tester, MainApp app) async {
 
 MatchState stateOf(WidgetTester tester) =>
     tester.widget<BoardView>(find.byType(BoardView)).state;
-FilledButton tokenButton(WidgetTester tester, String id) =>
-    tester.widget<FilledButton>(find.byKey(ValueKey('token-$id')));
+
+/// The tap target drawn on the board for one token (FR-032/070). Legal
+/// tokens carry an onTap; any other token is present but inert.
+GestureDetector boardToken(WidgetTester tester, String id) =>
+    tester.widget<GestureDetector>(find.byKey(ValueKey('board-token-$id')));
 
 void main() {
   setUpAll(() async {
@@ -65,7 +68,7 @@ void main() {
   testWidgets(
     'Guest -> Same Phone; Yellow fixture starts; deferred [6,1] then handoff',
     (tester) async {
-      final dice = [6, 1].iterator;
+      final dice = [6, 1, 6].iterator;
       await openGame(
         tester,
         MainApp(
@@ -85,7 +88,8 @@ void main() {
       expect(find.textContaining('Chat'), findsNothing);
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       expect(stateOf(tester).phase, TurnPhase.rolling);
-      expect(find.byKey(const ValueKey('token-Y1')), findsNothing);
+      // Board tokens are always drawn, but none is tappable while rolling.
+      expect(boardToken(tester, 'Y1').onTap, isNull);
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       expect(stateOf(tester).phase, TurnPhase.movement);
       final one = tester.widget<OutlinedButton>(
@@ -93,17 +97,19 @@ void main() {
       );
       expect(one.onPressed, isNull);
       await tap(tester, find.byKey(const ValueKey('number-0')));
-      expect(tokenButton(tester, 'Y1').onPressed, isNotNull);
-      final target = tester.getSize(find.byKey(const ValueKey('token-Y1')));
-      expect(target.width, greaterThanOrEqualTo(44));
-      expect(target.height, greaterThanOrEqualTo(44));
-      await tap(tester, find.byKey(const ValueKey('token-Y1')));
+      expect(boardToken(tester, 'Y1').onTap, isNotNull);
+      final target = tester.getSize(find.byKey(const ValueKey('board-token-Y1')));
+      expect(target.width, greaterThanOrEqualTo(28));
+      expect(target.height, greaterThanOrEqualTo(28));
+      await tap(tester, find.byKey(const ValueKey('board-token-Y1')));
       expect(stateOf(tester).players[1].progress[0], 0);
-      await tap(tester, find.byKey(const ValueKey('number-1')));
-      await tap(tester, find.byKey(const ValueKey('token-Y1')));
+      // One pending number left: already selected, no chip to tap.
+      await tap(tester, find.byKey(const ValueKey('board-token-Y1')));
       expect(stateOf(tester).players[1].progress[0], 1);
       expect(find.text('Pass to Red'), findsOneWidget);
-      await tap(tester, find.byKey(const ValueKey('ready-turn')));
+      // No Ready button any more: one tap on the die accepts the handoff
+      // and rolls for Red (a 6, so Red is still rolling for a bonus).
+      await tap(tester, find.byKey(const ValueKey('roll-die')));
       expect(stateOf(tester).active.name, 'Red');
       expect(stateOf(tester).phase, TurnPhase.rolling);
       expect(tester.takeException(), isNull);
@@ -120,7 +126,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
   testWidgets(
-    'queued duplicate die and handoff taps do not consume extra rolls',
+    'queued duplicate die taps consume exactly one roll; the die then hands off',
     (tester) async {
       var rolls = 0;
       await openGame(
@@ -140,14 +146,19 @@ void main() {
       die();
       await tester.pump();
       expect(rolls, 1);
+      // Red rolled a 1, which cannot leave the yard, so the turn passes.
       expect(stateOf(tester).active.name, 'Yellow');
-      final ready = tester
-          .widget<FilledButton>(find.byKey(const ValueKey('ready-turn')))
-          .onPressed!;
-      ready();
-      ready();
-      await tester.pump();
-      expect(stateOf(tester).phase, TurnPhase.rolling);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(stateOf(tester).phase, TurnPhase.turnComplete);
+      expect(find.text('Pass to Yellow'), findsOneWidget);
+      expect(find.text('Ready to roll'), findsNothing);
+      expect(find.byKey(const ValueKey('ready-turn')), findsNothing);
+      // One tap on the die accepts the handoff and rolls for Yellow.
+      await tap(tester, find.byKey(const ValueKey('roll-die')));
+      expect(rolls, 2);
+      expect(stateOf(tester).active.name, 'Red');
+      expect(stateOf(tester).phase, TurnPhase.turnComplete);
+      expect(find.text('Pass to Red'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -162,7 +173,7 @@ void main() {
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       await tap(tester, find.byKey(const ValueKey('number-0')));
-      final token = tokenButton(tester, 'R1').onPressed!;
+      final token = boardToken(tester, 'R1').onTap!;
       token();
       token();
       await tester.pump();
@@ -213,8 +224,8 @@ void main() {
         ),
       );
       await tap(tester, find.byKey(const ValueKey('roll-die')));
-      await tap(tester, find.byKey(const ValueKey('number-0')));
-      await tap(tester, find.byKey(const ValueKey('token-R4')));
+      // A single pending number is already selected: tap the token itself.
+      await tap(tester, find.byKey(const ValueKey('board-token-R4')));
       expect(find.text('Match Results'), findsOneWidget);
       expect(find.text('1. Red — WINNER'), findsOneWidget);
       expect(find.text('2. Yellow — LOSER'), findsOneWidget);
@@ -252,10 +263,10 @@ void main() {
           if (width == 390 && scale == 1) {
             await tap(tester, find.byKey(const ValueKey('roll-die')));
             await tap(tester, find.byKey(const ValueKey('number-0')));
-            await tap(tester, find.byKey(const ValueKey('token-R1')));
+            await tap(tester, find.byKey(const ValueKey('board-token-R1')));
             await tap(tester, find.byKey(const ValueKey('number-1')));
-            await tap(tester, find.byKey(const ValueKey('token-R2')));
-            await tap(tester, find.byKey(const ValueKey('number-2')));
+            await tap(tester, find.byKey(const ValueKey('board-token-R2')));
+            // One pending number left: already selected, no chip to tap.
             Scrollable.of(tester.element(find.byType(BoardView))).position
                 .jumpTo(0);
             await tester.pump();

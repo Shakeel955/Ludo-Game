@@ -6,7 +6,7 @@ import 'package:ludo_mobile/core/rules/match_state.dart';
 import 'package:ludo_mobile/core/rules/rules_engine.dart';
 import 'package:ludo_mobile/features/game_board/game_screen.dart';
 
-import 'offline_flow_test.dart' show tap, stateOf;
+import 'offline_flow_test.dart' show tap, stateOf, boardToken;
 
 void main() {
   testWidgets(
@@ -70,9 +70,13 @@ void main() {
         find.text('red rolls • yellow chooses their tokens.'),
         findsOneWidget,
       );
-      await tap(tester, find.byKey(const ValueKey('number-1')));
-      expect(find.byKey(const ValueKey('token-R4')), findsNothing);
-      await tap(tester, find.byKey(const ValueKey('token-Y4')));
+      // The unlocking six was consumed, so one pending number remains and
+      // it is already selected: no number chip to tap.
+      // Only the movement owner's legal tokens are tappable on the board;
+      // Green is not the movement owner, so its yard token is inert here.
+      // (Red's tokens are all finished, so none of them is drawn at all.)
+      expect(boardToken(tester, 'G1').onTap, isNull);
+      await tap(tester, find.byKey(const ValueKey('board-token-Y4')));
       expect(find.text('red + yellow — WINNER'), findsOneWidget);
       expect(find.text('green + blue — LOSER'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -117,7 +121,9 @@ void main() {
       expect(rolls, 1);
       expect(stateOf(tester).active.color, PlayerColor.red);
       expect(stateOf(tester).phase, TurnPhase.turnComplete);
-      expect(find.byKey(const ValueKey('ready-turn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('handoff-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('ready-turn')), findsNothing);
+      expect(find.text('Ready to roll'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

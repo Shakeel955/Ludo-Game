@@ -44,9 +44,10 @@ void main() {
         for (var seat = 0; seat < count; seat++) {
           expect(stateOf(tester).activeSeat, seat);
           expect(find.byKey(const ValueKey('roll-die')), findsOneWidget);
+          // A 1 cannot leave the yard: the roll passes the turn, and the
+          // next seat's die is the only control needed from here.
           await tap(tester, find.byKey(const ValueKey('roll-die')));
           expect(stateOf(tester).activeSeat, (seat + 1) % count);
-          await tap(tester, find.byKey(const ValueKey('ready-turn')));
         }
         expect(stateOf(tester).activeSeat, 0);
         expect(tester.takeException(), isNull);
@@ -70,8 +71,9 @@ void main() {
             expect(board.width, board.height);
             expect(board.width, lessThan(size.width));
             for (var n = 0; n < count; n++) {
+              // A 1 cannot leave the yard, so each die tap rolls once and
+              // passes the turn to the next seat.
               await tap(tester, find.byKey(const ValueKey('roll-die')));
-              await tap(tester, find.byKey(const ValueKey('ready-turn')));
             }
             expect(tester.takeException(), isNull);
             await tester.pumpWidget(const SizedBox());
@@ -110,18 +112,20 @@ void main() {
           ),
         );
         for (var seat = 0; seat < count - 1; seat++) {
-          await tap(tester, find.byKey(const ValueKey('roll-die')));
+          // The first seat rolls; every later seat has already been rolled
+          // for by the previous seat's handoff die tap.
+          if (seat == 0) {
+            await tap(tester, find.byKey(const ValueKey('roll-die')));
+          }
           final state = stateOf(tester);
+          // One pending number is already selected: tap the token itself.
           await tap(
             tester,
-            find.byKey(ValueKey('number-${state.pending.single.id}')),
-          );
-          await tap(
-            tester,
-            find.byKey(ValueKey('token-${state.active.tokenId(3)}')),
+            find.byKey(ValueKey('board-token-${state.active.tokenId(3)}')),
           );
           if (seat < count - 2) {
-            await tap(tester, find.byKey(const ValueKey('ready-turn')));
+            // One die tap accepts the handoff and rolls for the next seat.
+            await tap(tester, find.byKey(const ValueKey('roll-die')));
           }
         }
         expect(find.text('1. red — WINNER'), findsOneWidget);

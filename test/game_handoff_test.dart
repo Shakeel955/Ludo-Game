@@ -2,14 +2,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ludo_mobile/main.dart';
 import 'package:ludo_mobile/core/rules/match_state.dart';
+import 'package:ludo_mobile/core/rules/rules_engine.dart';
 import 'package:ludo_mobile/features/game_board/board_view.dart';
+import 'package:ludo_mobile/features/game_board/game_screen.dart';
 
-import 'offline_flow_test.dart' show tap, openGame, stateOf;
+import 'offline_flow_test.dart' show tap, openGame, stateOf, boardToken;
 
-/// FR-032 / FR-034 / FR-062 / UI-10 / UI-19: the Pass-to handoff names the
-/// next player with a round colour avatar, their home/kill status in words,
-/// the reason no move was possible, and a Same Phone privacy cue — and the
-/// Ready to roll action still hands the die to that player only.
+/// FR-032 / FR-034 / FR-062 / FR-070 / UI-10 / UI-19: the Pass-to handoff
+/// names the next player with a round colour avatar, their home/kill status
+/// in words, the reason no move was possible, and a Same Phone privacy cue.
+/// There is no Ready to roll step: one tap on the die beside the next
+/// player's photo (or on the handoff card) accepts the handoff and rolls.
+/// Legal tokens grow and glow on the board, and tapping one moves it.
 void main() {
   testWidgets(
     'Handoff card shows next player identity, status and privacy cue',
@@ -36,8 +40,33 @@ void main() {
         find.text('Pass the phone to Yellow — only Yellow rolls next.'),
         findsOneWidget,
       );
-      expect(find.text('Ready to roll'), findsOneWidget);
-      await tap(tester, find.byKey(const ValueKey('ready-turn')));
+      // No Ready step anywhere: the die is the only roll control.
+      expect(find.text('Ready to roll'), findsNothing);
+      expect(find.byKey(const ValueKey('ready-turn')), findsNothing);
+      expect(
+        find.text('Tap the die beside Yellow — or tap this card — to roll.'),
+        findsOneWidget,
+      );
+      await tap(tester, find.byKey(const ValueKey('roll-die')));
+      expect(stateOf(tester).active.name, 'Yellow');
+      expect(stateOf(tester).phase, TurnPhase.rolling);
+      expect(find.byKey(const ValueKey('handoff-card')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Tapping the handoff card itself accepts the handoff and rolls',
+    (tester) async {
+      await openGame(
+        tester,
+        MainApp(nextInt: (_) => 0, rollDice: () => 6),
+      );
+      for (var i = 0; i < 3; i++) {
+        await tap(tester, find.byKey(const ValueKey('roll-die')));
+      }
+      expect(find.text('Pass to Yellow'), findsOneWidget);
+      await tap(tester, find.byKey(const ValueKey('handoff-card')));
       expect(stateOf(tester).active.name, 'Yellow');
       expect(stateOf(tester).phase, TurnPhase.rolling);
       expect(find.byKey(const ValueKey('handoff-card')), findsNothing);
@@ -48,7 +77,7 @@ void main() {
   testWidgets(
     'Handoff after a move names Red and the active profile shows Your turn',
     (tester) async {
-      final dice = [6, 1].iterator;
+      final dice = [6, 1, 6].iterator;
       await openGame(
         tester,
         MainApp(
@@ -68,9 +97,9 @@ void main() {
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       await tap(tester, find.byKey(const ValueKey('number-0')));
-      await tap(tester, find.byKey(const ValueKey('token-Y1')));
-      await tap(tester, find.byKey(const ValueKey('number-1')));
-      await tap(tester, find.byKey(const ValueKey('token-Y1')));
+      await tap(tester, find.byKey(const ValueKey('board-token-Y1')));
+      // One pending number left: already selected, no chip to tap.
+      await tap(tester, find.byKey(const ValueKey('board-token-Y1')));
       expect(find.text('Pass to Red'), findsOneWidget);
       expect(find.byKey(const ValueKey('handoff-avatar')), findsOneWidget);
       expect(
@@ -78,9 +107,102 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('0/4 home'), findsNWidgets(3));
-      await tap(tester, find.byKey(const ValueKey('ready-turn')));
+      expect(find.text('Ready to roll'), findsNothing);
+      // One die tap hands the turn to Red and rolls a 6 for them.
+      await tap(tester, find.byKey(const ValueKey('roll-die')));
       expect(stateOf(tester).active.name, 'Red');
       expect(stateOf(tester).phase, TurnPhase.rolling);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Legal tokens grow and glow; only they are tappable on the board',
+    (tester) async {
+      final base = LudoRules.start(startingSeat: 1);
+      final fixture = base.copyWith(
+        players: [
+          base.players[0],
+          base.players[1].copyWith(progress: [0, -1, -1, -1]),
+        ],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GameScreen(
+            initial: fixture,
+            newMatch: () => fixture,
+            rollDice: () => 1,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tap(tester, find.byKey(const ValueKey('roll-die')));
+      expect(stateOf(tester).phase, TurnPhase.movement);
+      expect(stateOf(tester).pending.single.value, 1);
+      // Y1 sits on the track and can move with a 1; the yard tokens need
+      // a 6, so only Y1 grows, glows and accepts a tap.
+      expect(find.byKey(const ValueKey('legal-ring-Y1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('legal-ring-Y2')), findsNothing);
+      expect(find.byKey(const ValueKey('legal-ring-Y3')), findsNothing);
+      expect(find.byKey(const ValueKey('legal-ring-Y4')), findsNothing);
+      expect(boardToken(tester, 'Y1').onTap, isNotNull);
+      expect(boardToken(tester, 'Y2').onTap, isNull);
+      // The grown token is drawn ~18% larger; the tap target does not grow
+      // with it (FR-070: no hitbox change).
+      final size = tester.getSize(find.byType(BoardView));
+      final placements = BoardArtPainter.tokenPlacements(
+        stateOf(tester),
+        {0},
+        size,
+      );
+      final y1 = placements.firstWhere((p) => p.id == 'Y1');
+      final y2 = placements.firstWhere((p) => p.id == 'Y2');
+      expect(y1.radius, greaterThan(y2.radius));
+      expect(
+        y1.radius / y2.radius,
+        closeTo(BoardArtPainter.legalScale, .01),
+      );
+      expect(
+        tester.getSize(find.byKey(const ValueKey('board-token-Y1'))),
+        tester.getSize(find.byKey(const ValueKey('board-token-Y2'))),
+      );
+      // No token list below the board any more.
+      expect(find.text('Choose your token'), findsNothing);
+      expect(find.byKey(const ValueKey('token-Y1')), findsNothing);
+      // A single pending number needs no picking, so no number chips show.
+      expect(find.byKey(const ValueKey('number-0')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Tapping a legal board token moves it; tapping an illegal one does nothing',
+    (tester) async {
+      final base = LudoRules.start(startingSeat: 1);
+      final fixture = base.copyWith(
+        players: [
+          base.players[0],
+          base.players[1].copyWith(progress: [0, -1, -1, -1]),
+        ],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GameScreen(
+            initial: fixture,
+            newMatch: () => fixture,
+            rollDice: () => 1,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tap(tester, find.byKey(const ValueKey('roll-die')));
+      expect(stateOf(tester).phase, TurnPhase.movement);
+      await tap(tester, find.byKey(const ValueKey('board-token-Y2')));
+      expect(stateOf(tester).players[1].progress, [0, -1, -1, -1]);
+      expect(stateOf(tester).phase, TurnPhase.movement);
+      expect(tester.takeException(), isNull);
+      await tap(tester, find.byKey(const ValueKey('board-token-Y1')));
+      expect(stateOf(tester).players[1].progress, [1, -1, -1, -1]);
       expect(tester.takeException(), isNull);
     },
   );
@@ -97,6 +219,10 @@ void main() {
     // BoardArtPainter.ring as flat gold-rim counters, not pawns or balls.
     expect(find.byType(BoardView), findsOneWidget);
     expect(find.byKey(const ValueKey('roll-die')), findsOneWidget);
+    // The die is bigger now, with larger pips, so the result reads clearly.
+    final die = tester.getSize(find.byKey(const ValueKey('roll-die')));
+    expect(die.width, greaterThanOrEqualTo(56));
+    expect(die.height, greaterThanOrEqualTo(56));
     expect(tester.takeException(), isNull);
   });
 }

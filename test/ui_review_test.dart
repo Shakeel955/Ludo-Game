@@ -141,23 +141,24 @@ void main() {
                   'The normal movement controls must fit without scrolling.',
             );
             expect(
-              tester.getBottomRight(find.byKey(const ValueKey('token-R4'))).dy,
+              tester.getBottomRight(find.byKey(const ValueKey('board-token-R4'))).dy,
               lessThanOrEqualTo(size.height - 8),
             );
           }
           await capture(tester, 'gameplay_move_$suffix');
           expect(tester.takeException(), isNull);
           if (scale == 1 && size.width == 390) {
-            await tap(tester, find.byKey(const ValueKey('token-R1')));
+            await tap(tester, find.byKey(const ValueKey('board-token-R1')));
             await tap(tester, find.byKey(const ValueKey('number-1')));
-            await tap(tester, find.byKey(const ValueKey('token-R2')));
-            await tap(tester, find.byKey(const ValueKey('number-2')));
+            await tap(tester, find.byKey(const ValueKey('board-token-R2')));
+            // One pending number left: already selected, no chip to tap.
             tester.state<ScrollableState>(scrollable).position.jumpTo(0);
             await tester.pump();
             await capture(tester, 'gameplay_stack_$suffix');
-            await tap(tester, find.byKey(const ValueKey('token-R1')));
+            await tap(tester, find.byKey(const ValueKey('board-token-R1')));
             await capture(tester, 'gameplay_handoff_$suffix');
-            await tap(tester, find.byKey(const ValueKey('ready-turn')));
+            // One die tap accepts the handoff and rolls for Yellow.
+            await tap(tester, find.byKey(const ValueKey('roll-die')));
             expect(find.byKey(const ValueKey('roll-die')), findsOneWidget);
             await capture(tester, 'gameplay_yellow_$suffix');
           }
@@ -200,7 +201,7 @@ void main() {
       expect(board.right, lessThanOrEqualTo(width));
       expect(board.width, closeTo(board.height, .001));
       expect(
-        tester.getBottomRight(find.byKey(const ValueKey('token-R4'))).dy,
+        tester.getBottomRight(find.byKey(const ValueKey('board-token-R4'))).dy,
         lessThanOrEqualTo(tester.view.physicalSize.height - 24),
       );
       expect(tester.takeException(), isNull);
@@ -317,12 +318,12 @@ void main() {
           await capture(tester, 'targeted_gameplay_$suffix', pixelRatio: 1);
           await tester.tap(find.byKey(const ValueKey('roll-die')));
           await tester.pump();
-          await tap(tester, find.byKey(const ValueKey('number-0')));
+          // A single pending number is already selected: tap the token.
           final scroll = Scrollable.of(tester.element(find.byType(BoardView)));
           scroll.position.jumpTo(scroll.position.maxScrollExtent);
           await tester.pump();
           final id = seat == 0 ? 'R1' : 'Y1';
-          await tap(tester, find.byKey(ValueKey('token-$id')));
+          await tap(tester, find.byKey(ValueKey('board-token-$id')));
           await tester.pump(const Duration(milliseconds: 250));
           final current = tester
               .widget<BoardView>(find.byType(BoardView))

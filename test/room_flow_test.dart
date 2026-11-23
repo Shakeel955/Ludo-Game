@@ -165,10 +165,10 @@ void main() {
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       expect(session.state!.pending.map((r) => r.value), [6, 1]);
       await tap(tester, find.byKey(const ValueKey('number-0')));
-      await tap(tester, find.byKey(const ValueKey('token-R1')));
+      await tap(tester, find.byKey(const ValueKey('board-token-R1')));
       expect(session.state!.players.first.progress.first, 0);
-      await tap(tester, find.byKey(const ValueKey('number-1')));
-      await tap(tester, find.byKey(const ValueKey('token-R1')));
+      // One pending number left: already selected, no chip to tap.
+      await tap(tester, find.byKey(const ValueKey('board-token-R1')));
       expect(session.state!.players.first.progress.first, 1);
       expect(session.state!.active.color, PlayerColor.yellow);
       expect(rooms.requests, ['roll:0', 'roll:1', 'move:2', 'move:3']);

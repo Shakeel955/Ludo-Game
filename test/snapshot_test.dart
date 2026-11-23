@@ -119,8 +119,9 @@ void main() {
       await tap(tester, find.text('Play as Guest'));
       await tap(tester, find.text('Resume Match'));
       expect(stateOf(tester).toJson(), s.toJson());
-      await tap(tester, find.byKey(const ValueKey('number-1')));
-      await tap(tester, find.byKey(const ValueKey('token-R1')));
+      // The resumed state has one pending number, already selected, so the
+      // token itself is the only control needed.
+      await tap(tester, find.byKey(const ValueKey('board-token-R1')));
       expect(stateOf(tester).players[0].progress.first, 1);
       await tester.pumpWidget(const SizedBox());
       await tester.pump();
