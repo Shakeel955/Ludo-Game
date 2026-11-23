@@ -149,7 +149,7 @@ class _MainAppState extends State<MainApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     navigatorKey: navigator,
-    // G-NAME is pending; this is a design working title, not a release brand.
+    // G-NAME: owner uses 'ludogame' for now (2026-11-23); final brand still pending.
     title: 'Ludo — local preview',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
@@ -313,15 +313,7 @@ class PageShell extends StatelessWidget {
                         letterSpacing: brand ? .6 : .1,
                       ),
                     ),
-                    if (brand)
-                      const Text(
-                        'WORKING TITLE',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: gold,
-                          letterSpacing: 2,
-                        ),
-                      ),
+
                   ],
                 ),
             leading: leading,
@@ -419,7 +411,7 @@ class _Welcome extends StatelessWidget {
   const _Welcome();
   @override
   Widget build(BuildContext context) => PageShell(
-    title: 'GotiRaaj',
+    title: 'ludogame',
     brand: true,
     dark: false,
     child: LayoutBuilder(
