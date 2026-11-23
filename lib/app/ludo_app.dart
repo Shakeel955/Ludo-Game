@@ -11,6 +11,7 @@ import '../features/profile/profile_screen.dart';
 import '../services/profile_gateway.dart';
 import '../services/room_gateway.dart';
 import '../features/rooms/private_room_screen.dart';
+import '../features/settings/settings_screen.dart';
 import '../services/result_ads.dart';
 
 import '../core/rules/rules_engine.dart';
@@ -230,6 +231,7 @@ class _MainAppState extends State<MainApp> {
           : AccountScreen(accounts: widget.accounts),
       '/': (_) => const _Welcome(),
       '/account': (_) => AccountScreen(accounts: widget.accounts),
+      '/settings': (_) => const SettingsScreen(),
       '/password-update': (_) => AccountScreen(
         accounts: widget.accounts,
         initial: AccountForm.updatePassword,
@@ -514,6 +516,15 @@ class _Welcome extends StatelessWidget {
                 icon: const Icon(Icons.menu_book_outlined),
                 label: const Text('How to Play'),
               ),
+              TextButton.icon(
+                onPressed: () => Navigator.pushNamed(context, '/settings'),
+                style: TextButton.styleFrom(
+                  foregroundColor: navy,
+                  minimumSize: const Size(48, 48),
+                ),
+                icon: const Icon(Icons.settings_outlined),
+                label: const Text('Settings'),
+              ),
             ],
           ),
         );
@@ -623,6 +634,11 @@ class _ModeHub extends StatelessWidget {
             Icons.people_outline,
             const Color(0xFF00A46C),
             () => Navigator.pushNamed(context, '/friends'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.pushNamed(context, '/settings'),
+            icon: const Icon(Icons.settings_outlined),
+            label: const Text('Settings'),
           ),
         ],
       ),
