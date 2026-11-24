@@ -161,6 +161,65 @@ class _MainAppState extends State<MainApp> {
         surface: ivory,
       ),
       scaffoldBackgroundColor: ivory,
+      textTheme: const TextTheme(
+        headlineSmall: TextStyle(
+          color: navy,
+          fontSize: 22,
+          fontWeight: FontWeight.w800,
+        ),
+        titleLarge: TextStyle(
+          color: navy,
+          fontSize: 20,
+          fontWeight: FontWeight.w800,
+        ),
+        titleMedium: TextStyle(
+          color: navy,
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
+        ),
+        bodyMedium: TextStyle(color: navy, fontSize: 16, height: 1.45),
+        bodySmall: TextStyle(color: navy, fontSize: 14, height: 1.4),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(0, 52)),
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) =>
+                states.contains(WidgetState.selected) ? navy : Colors.white,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected) ? ivory : navy,
+          ),
+          side: const WidgetStatePropertyAll(
+            BorderSide(color: gold, width: 1.5),
+          ),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+          textStyle: const WidgetStatePropertyAll(
+            TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? gold : Colors.white,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? navy
+              : const Color(0xFFC9C2B4),
+        ),
+      ),
+      snackBarTheme: const SnackBarThemeData(
+        backgroundColor: navy,
+        contentTextStyle: TextStyle(color: ivory, fontSize: 15),
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(12)),
+        ),
+      ),
       appBarTheme: const AppBarTheme(
         backgroundColor: navy,
         foregroundColor: ivory,
@@ -198,6 +257,23 @@ class _MainAppState extends State<MainApp> {
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
           borderSide: const BorderSide(color: Color(0xFFD8D1C5)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: gold, width: 2),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: Color(0xFFB3261E)),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: Color(0xFFB3261E), width: 2),
+        ),
+        labelStyle: const TextStyle(color: navy),
+        floatingLabelStyle: const TextStyle(
+          color: navy,
+          fontWeight: FontWeight.w700,
         ),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 18,
@@ -313,7 +389,6 @@ class PageShell extends StatelessWidget {
                         letterSpacing: brand ? .6 : .1,
                       ),
                     ),
-
                   ],
                 ),
             leading: leading,
@@ -375,6 +450,133 @@ class PageShell extends StatelessWidget {
         ),
       ),
     ),
+  );
+}
+
+/// Shared premium UI helpers (Prototype #2, UI-00..22): one card style,
+/// one section-title style and one banner style for every screen, so the
+/// whole game looks like one product instead of a set of forms.
+class LudogameCard extends StatelessWidget {
+  const LudogameCard({super.key, required this.child, this.padding});
+  final Widget child;
+  final EdgeInsetsGeometry? padding;
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Colors.white,
+    elevation: 2,
+    shadowColor: const Color(0x2210233F),
+    clipBehavior: Clip.antiAlias,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(18),
+      side: const BorderSide(color: gold, width: 1.5),
+    ),
+    child: Padding(padding: padding ?? const EdgeInsets.all(16), child: child),
+  );
+}
+
+class LudogameSectionTitle extends StatelessWidget {
+  const LudogameSectionTitle(this.text, {super.key, this.icon});
+  final String text;
+  final IconData? icon;
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          if (icon != null) ...[
+            Icon(icon, color: gold, size: 22),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(
+                color: navy,
+                fontSize: 19,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 6),
+      Container(height: 3, width: 44, color: gold),
+    ],
+  );
+}
+
+class _LudogameBanner extends StatelessWidget {
+  const _LudogameBanner({
+    required this.icon,
+    required this.color,
+    required this.background,
+    required this.text,
+  });
+  final IconData icon;
+  final Color color;
+  final Color background;
+  final String text;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Container(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: .45)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 22),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(color: color, fontSize: 15, height: 1.4),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class LudogameInfoBanner extends StatelessWidget {
+  const LudogameInfoBanner(this.text, {super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) => _LudogameBanner(
+    icon: Icons.info_outline,
+    color: navy,
+    background: const Color(0xFFF6EEDD),
+    text: text,
+  );
+}
+
+class LudogameErrorBanner extends StatelessWidget {
+  const LudogameErrorBanner(this.text, {super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) => _LudogameBanner(
+    icon: Icons.error_outline,
+    color: const Color(0xFFB3261E),
+    background: const Color(0xFFFDECEA),
+    text: text,
+  );
+}
+
+class LudogameSuccessBanner extends StatelessWidget {
+  const LudogameSuccessBanner(this.text, {super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) => _LudogameBanner(
+    icon: Icons.check_circle_outline,
+    color: const Color(0xFF1B5E20),
+    background: const Color(0xFFE6F4EA),
+    text: text,
   );
 }
 
@@ -483,7 +685,9 @@ class _Welcome extends StatelessWidget {
                     child: Container(
                       width: illustrationSize,
                       height: illustrationSize,
+                      clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
                         border: Border.all(color: gold, width: 3),
                         boxShadow: const [
                           BoxShadow(
@@ -523,23 +727,32 @@ class _Welcome extends StatelessWidget {
                 ),
                 label: const Text('Sign In'),
               ),
-              TextButton.icon(
-                onPressed: () => showRules(context),
-                style: TextButton.styleFrom(
-                  foregroundColor: navy,
-                  minimumSize: const Size(48, 48),
-                ),
-                icon: const Icon(Icons.menu_book_outlined),
-                label: const Text('How to Play'),
-              ),
-              TextButton.icon(
-                onPressed: () => Navigator.pushNamed(context, '/settings'),
-                style: TextButton.styleFrom(
-                  foregroundColor: navy,
-                  minimumSize: const Size(48, 48),
-                ),
-                icon: const Icon(Icons.settings_outlined),
-                label: const Text('Settings'),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton.icon(
+                      onPressed: () => showRules(context),
+                      style: TextButton.styleFrom(
+                        foregroundColor: navy,
+                        minimumSize: const Size(48, 48),
+                      ),
+                      icon: const Icon(Icons.menu_book_outlined),
+                      label: const Text('How to Play'),
+                    ),
+                  ),
+                  Expanded(
+                    child: TextButton.icon(
+                      onPressed: () =>
+                          Navigator.pushNamed(context, '/settings'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: navy,
+                        minimumSize: const Size(48, 48),
+                      ),
+                      icon: const Icon(Icons.settings_outlined),
+                      label: const Text('Settings'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -564,27 +777,63 @@ class _ModeHub extends StatelessWidget {
   final String? recoveryNotice;
   @override
   Widget build(BuildContext context) => PageShell(
-    title: 'Welcome, Guest',
+    title: 'Choose Your Game',
     titleWidget: Row(
       children: [
-        CircleAvatar(
-          backgroundColor: gold,
-          radius: 22,
-          child: CircleAvatar(
-            backgroundColor: Color(0xFF285483),
-            radius: 19,
-            child: Icon(Icons.person_outline, color: ivory, size: 26),
-          ),
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            CircleAvatar(
+              backgroundColor: gold,
+              radius: 22,
+              child: CircleAvatar(
+                backgroundColor: Color(0xFF285483),
+                radius: 19,
+                child: Icon(Icons.person_outline, color: ivory, size: 26),
+              ),
+            ),
+            if (accounts.userId != null)
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  width: 13,
+                  height: 13,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2E9E5B),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: navy, width: 2),
+                  ),
+                ),
+              ),
+          ],
         ),
         SizedBox(width: 12),
         Flexible(
-          child: Text(
-            accounts.displayName == null
-                ? 'Welcome, Guest'
-                : 'Welcome, ${profile?.username ?? accounts.displayName}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                accounts.displayName == null
+                    ? 'Welcome, Guest'
+                    : 'Welcome, ${profile?.username ?? accounts.displayName}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Text(
+                accounts.userId == null ? 'Playing as guest' : 'Online',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFD8E4F0),
+                ),
+              ),
+            ],
           ),
         ),
       ],
@@ -605,24 +854,117 @@ class _ModeHub extends StatelessWidget {
           ),
           const _SectionMark(),
           if (accounts.userId != null) ...[
-            OutlinedButton.icon(
-              onPressed: () => Navigator.pushNamed(context, '/profile'),
-              icon: const Icon(Icons.person_outline),
-              label: const Text('My Profile'),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => Navigator.pushNamed(context, '/profile'),
+                    icon: const Icon(Icons.person_outline),
+                    label: const Text('My Profile'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () async {
+                      await accounts.signOut();
+                    },
+                    child: const Text('Sign Out'),
+                  ),
+                ),
+              ],
             ),
-            OutlinedButton(
-              onPressed: () async {
-                await accounts.signOut();
-              },
-              child: const Text('Sign Out'),
-            ),
+            const SizedBox(height: 16),
           ],
+          // Prototype #2 hero: Sathi Mode 2v2. Tapping it opens Game Setup,
+          // where the player picks four humans and the Sathi 2v2 mode.
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Material(
+              color: Colors.transparent,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+                side: const BorderSide(color: gold, width: 2),
+              ),
+              child: InkWell(
+                onTap: () => Navigator.pushNamed(context, '/setup'),
+                borderRadius: BorderRadius.circular(18),
+                child: Ink(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF0E7C6B), Color(0xFF0A5C50)],
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 20,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: gold.withValues(alpha: .2),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: const Icon(
+                            Icons.shield_outlined,
+                            color: gold,
+                            size: 32,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Sathi Mode 2v2',
+                                style: TextStyle(
+                                  fontSize: 21,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              SizedBox(height: 4),
+                              Text(
+                                'Team up. Protect your partner.',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: Color(0xFFD8F0E8),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(
+                          Icons.chevron_right,
+                          color: Colors.white,
+                          size: 28,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
           if (recoveryNotice != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 16),
-              child: Text(recoveryNotice!),
+              child: LudogameInfoBanner(recoveryNotice!),
             ),
           if (saved != null) ...[
+            const Text(
+              'Saved match found — pick up where you left off.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, color: navy),
+            ),
+            const SizedBox(height: 8),
             FilledButton.icon(
               onPressed: onResume,
               icon: const Icon(Icons.play_arrow),
@@ -798,9 +1140,9 @@ class _SetupState extends State<_Setup> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            mode == MatchMode.sathi ? 'Sathi Sathi' : 'Individual',
+            mode == MatchMode.sathi ? 'Sathi 2v2' : 'Individual',
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               color: navy,
               fontSize: 26,
               fontWeight: FontWeight.w800,
@@ -813,9 +1155,11 @@ class _SetupState extends State<_Setup> {
             style: TextStyle(fontSize: 16),
           ),
           const _SectionMark(icon: Icons.people_alt_rounded),
+          const LudogameSectionTitle('Players', icon: Icons.people_alt_rounded),
+          const SizedBox(height: 12),
           const Text(
-            'Players',
-            style: TextStyle(color: navy, fontWeight: FontWeight.w700),
+            'How many seats at the table?',
+            style: TextStyle(fontSize: 15, color: navy),
           ),
           const SizedBox(height: 8),
           SegmentedButton<int>(
@@ -834,7 +1178,12 @@ class _SetupState extends State<_Setup> {
             }),
           ),
           if (playerCount == 4) ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: 20),
+            const LudogameSectionTitle(
+              'Match type',
+              icon: Icons.group_outlined,
+            ),
+            const SizedBox(height: 12),
             SegmentedButton<MatchMode>(
               key: const ValueKey('match-mode'),
               segments: [
@@ -855,79 +1204,145 @@ class _SetupState extends State<_Setup> {
             if (mode == MatchMode.sathi)
               const Padding(
                 padding: EdgeInsets.only(top: 12),
-                child: Text(
+                child: LudogameInfoBanner(
                   'Teams: Red + Yellow • Green + Blue',
-                  textAlign: TextAlign.center,
                 ),
               ),
-            if (humans != 4) const Text('Sathi requires four humans.'),
+            if (humans != 4)
+              const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: LudogameInfoBanner(
+                  'Sathi requires four humans. AI is for Individual only.',
+                ),
+              ),
           ],
           const SizedBox(height: 24),
+          const LudogameSectionTitle('Seats', icon: Icons.event_seat_outlined),
+          const SizedBox(height: 12),
           for (final color in colors) ...[
-            TextField(
-              controller: names[color],
-              key: ValueKey('${color.name}-name'),
-              textCapitalization: TextCapitalization.words,
-              decoration: InputDecoration(
-                labelText:
-                    '${color.name[0].toUpperCase()}${color.name.substring(1)} player',
-                prefixIcon: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: CircleAvatar(
-                    radius: 18,
-                    backgroundColor: playerColors[color],
-                    child: const Icon(
-                      Icons.person_outline,
-                      color: Colors.white,
-                      size: 24,
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: LudogameCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 20,
+                          backgroundColor: playerColors[color],
+                          child: Text(
+                            color.name[0].toUpperCase(),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            '${color.name[0].toUpperCase()}${color.name.substring(1)} player',
+                            style: const TextStyle(
+                              color: navy,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: types[color] == SeatType.ai
+                                ? const Color(0xFFF6EEDD)
+                                : const Color(0xFFE6F4EA),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: gold),
+                          ),
+                          child: Text(
+                            types[color] == SeatType.ai ? 'AI' : 'Human',
+                            style: const TextStyle(
+                              color: navy,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: names[color],
+                      key: ValueKey('${color.name}-name'),
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Player name',
+                        prefixIcon: Icon(Icons.person_outline),
+                      ),
+                    ),
+                    if (mode == MatchMode.individual) ...[
+                      const SizedBox(height: 14),
+                      DropdownButtonFormField<SeatType>(
+                        initialValue: types[color],
+                        key: ValueKey('${color.name}-type'),
+                        decoration: const InputDecoration(
+                          labelText: 'Seat type',
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: SeatType.human,
+                            child: Text('Human'),
+                          ),
+                          DropdownMenuItem(
+                            value: SeatType.ai,
+                            child: Text('AI'),
+                          ),
+                        ],
+                        onChanged: (value) =>
+                            setState(() => types[color] = value!),
+                      ),
+                      if (types[color] == SeatType.ai) ...[
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<AiDifficulty>(
+                          initialValue: difficulties[color],
+                          key: ValueKey('${color.name}-difficulty'),
+                          decoration: const InputDecoration(
+                            labelText: 'AI difficulty',
+                          ),
+                          items: [
+                            for (final level in AiDifficulty.values)
+                              DropdownMenuItem(
+                                value: level,
+                                child: Text(
+                                  '${level.name[0].toUpperCase()}${level.name.substring(1)}',
+                                ),
+                              ),
+                          ],
+                          onChanged: (value) =>
+                              setState(() => difficulties[color] = value!),
+                        ),
+                      ],
+                    ],
+                  ],
                 ),
               ),
             ),
-            const SizedBox(height: 18),
-            if (mode == MatchMode.individual) ...[
-              DropdownButtonFormField<SeatType>(
-                initialValue: types[color],
-                key: ValueKey('${color.name}-type'),
-                decoration: const InputDecoration(labelText: 'Seat type'),
-                items: const [
-                  DropdownMenuItem(value: SeatType.human, child: Text('Human')),
-                  DropdownMenuItem(value: SeatType.ai, child: Text('AI')),
-                ],
-                onChanged: (value) => setState(() => types[color] = value!),
-              ),
-              if (types[color] == SeatType.ai) ...[
-                const SizedBox(height: 12),
-                DropdownButtonFormField<AiDifficulty>(
-                  initialValue: difficulties[color],
-                  key: ValueKey('${color.name}-difficulty'),
-                  decoration: const InputDecoration(labelText: 'AI difficulty'),
-                  items: [
-                    for (final level in AiDifficulty.values)
-                      DropdownMenuItem(
-                        value: level,
-                        child: Text(
-                          '${level.name[0].toUpperCase()}${level.name.substring(1)}',
-                        ),
-                      ),
-                  ],
-                  onChanged: (value) =>
-                      setState(() => difficulties[color] = value!),
-                ),
-              ],
-              const SizedBox(height: 18),
-            ],
           ],
           if (!valid)
-            Text(
-              widget.computer
-                  ? 'Select at least one human and one AI.'
-                  : 'Same Phone requires at least two humans.',
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: LudogameErrorBanner(
+                widget.computer
+                    ? 'Select at least one human and one AI.'
+                    : 'Same Phone requires at least two humans.',
+              ),
             ),
-          const Text(
-            'The starting player is chosen at random.\nOccupied colors then take turns clockwise.',
-            style: TextStyle(fontSize: 15, height: 1.5, color: navy),
+          const LudogameInfoBanner(
+            'The starting player is chosen at random. Occupied colors then take turns clockwise.',
           ),
           const SizedBox(height: 24),
           FilledButton.icon(
@@ -997,22 +1412,58 @@ void showRules(BuildContext context) => showModalBottomSheet<void>(
               ),
             ),
             const SizedBox(height: 20),
+            const SizedBox(height: 8),
             const Text(
-              'Roll first, then move\n\n'
-              'Finish all rolls in a batch before moving. Every six gives another roll. Three consecutive sixes cancel that batch and end the turn; earlier completed moves stay.\n\n'
-              'Choose a pending number, then one of your legal tokens. Use the whole number on one token. A six can bring a token out or move an active token. Use available legal numbers before unusable ones are discarded.\n\n'
-              'Capture and unlock Home\n\n'
-              'Land exactly on an enemy on an ordinary square to capture it. Arrows and stars are safe. You must personally capture once before entering Home. Without a capture, stop at the entrance; do not take another lap.\n\n'
-              'Bonuses and finishing\n\n'
-              'One capture movement earns one bonus roll. Each finished token earns one finish bonus. Roll all earned bonuses before moving again. Finish with the exact number.\n\n'
-              'Individual rankings\n\nFinish your four tokens to earn a place, then stop taking turns. Remaining players continue. The final unfinished player is ranked LOSER without artificially finishing their tokens.\n\n'
-              'Sathi Sathi\n\nRed + Yellow and Green + Blue are teams. Both partners must finish all four tokens. Each needs a personal capture. Allied colors sharing a square are protected. If one allied color leaves while enemies remain, all exposed allied tokens are captured, even on a safe square; the earliest enemy still present gets credit without a bonus roll.\n\n'
-              'Finished-player assistance\n\nA finished player keeps rolling. Their first six is consumed to unlock assistance. Later results in that successfully completed rolling batch can move the teammate’s tokens, chosen by the teammate. Three sixes cancel an unlocking batch and its new unlock. Once a batch establishes the unlock, later cancellations preserve it. Assisted bonuses belong to the scheduled roller.\n\n'
-              'Computer players\n\nAI uses the same legal moves and fair dice. Easy chooses a random legal action; Medium favors captures, Home eligibility and safe progress; Hard also evaluates threats, exact finishes and future squares. Sathi requires four humans.\n\n'
-              'Blocked matches\n\nIf no remaining player can ever make a legal move with any dice result, the match ends as a DRAW. Tokens and personal capture flags stay unchanged.\n\n'
-              'Online timeouts and forfeits\n\nA 30-second action timeout cancels the current unconsumed batch and ends that scheduled turn. Earlier completed moves stay. Three consecutive missed turns cause a forfeit. In Individual, the forfeiter receives the lowest available place and their tokens are removed; other seats continue. In Sathi, a forfeit loses the team.',
-              style: TextStyle(fontSize: 16, height: 1.55, color: navy),
+              'Tap the die to roll, then tap one of your glowing tokens to move it.',
+              style: TextStyle(fontSize: 16, height: 1.5, color: navy),
             ),
+            const SizedBox(height: 20),
+            for (final section in const [
+              (
+                'Roll first, then move',
+                'Finish all rolls in a batch before moving. Every six gives another roll. Three consecutive sixes cancel that batch and end the turn; earlier completed moves stay. Choose a pending number, then one of your legal tokens. Use the whole number on one token. A six can bring a token out or move an active token. Use available legal numbers before unusable ones are discarded.',
+              ),
+              (
+                'Capture and unlock Home',
+                'Land exactly on an enemy on an ordinary square to capture it. Arrows and stars are safe. You must personally capture once before entering Home. Without a capture, stop at the entrance; do not take another lap.',
+              ),
+              (
+                'Bonuses and finishing',
+                'One capture movement earns one bonus roll. Each finished token earns one finish bonus. Roll all earned bonuses before moving again. Finish with the exact number.',
+              ),
+              (
+                'Individual rankings',
+                'Finish your four tokens to earn a place, then stop taking turns. Remaining players continue. The final unfinished player is ranked LOSER without artificially finishing their tokens.',
+              ),
+              (
+                'Sathi 2v2',
+                'Red + Yellow and Green + Blue are teams. Both partners must finish all four tokens. Each needs a personal capture. Allied colors sharing a square are protected. If one allied color leaves while enemies remain, all exposed allied tokens are captured, even on a safe square; the earliest enemy still present gets credit without a bonus roll.',
+              ),
+              (
+                'Finished-player assistance',
+                'A finished player keeps rolling. Their first six is consumed to unlock assistance. Later results in that successfully completed rolling batch can move the teammate’s tokens, chosen by the teammate. Three sixes cancel an unlocking batch and its new unlock. Once a batch establishes the unlock, later cancellations preserve it. Assisted bonuses belong to the scheduled roller.',
+              ),
+              (
+                'Computer players',
+                'AI uses the same legal moves and fair dice. Easy chooses a random legal action; Medium favors captures, Home eligibility and safe progress; Hard also evaluates threats, exact finishes and future squares. Sathi requires four humans.',
+              ),
+              (
+                'Blocked matches',
+                'If no remaining player can ever make a legal move with any dice result, the match ends as a DRAW. Tokens and personal capture flags stay unchanged.',
+              ),
+              (
+                'Online timeouts and forfeits',
+                'A 30-second action timeout cancels the current unconsumed batch and ends that scheduled turn. Earlier completed moves stay. Three consecutive missed turns cause a forfeit. In Individual, the forfeiter receives the lowest available place and their tokens are removed; other seats continue. In Sathi, a forfeit loses the team.',
+              ),
+            ]) ...[
+              LudogameSectionTitle(section.$1),
+              const SizedBox(height: 8),
+              Text(
+                section.$2,
+                style: const TextStyle(fontSize: 16, height: 1.55, color: navy),
+              ),
+              const SizedBox(height: 20),
+            ],
             const SizedBox(height: 24),
             FilledButton(
               onPressed: () => Navigator.pop(context),
