@@ -3,7 +3,13 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/ludo_app.dart' show PageShell, showRules;
+import '../../app/ludo_app.dart'
+    show
+        LudogameCard,
+        LudogameErrorBanner,
+        LudogameInfoBanner,
+        PageShell,
+        showRules;
 import '../../core/rules/match_state.dart';
 import '../../core/rules/board_geometry.dart';
 import '../../core/rules/rules_engine.dart';
@@ -679,6 +685,14 @@ class _GameScreenState extends State<GameScreen>
                               letterSpacing: 1,
                             ),
                           ),
+                          const SizedBox(height: 6),
+                          Center(
+                            child: Container(
+                              height: 3,
+                              width: 44,
+                              color: gold,
+                            ),
+                          ),
                           const SizedBox(height: 8),
                           _playerRow([
                             PlayerColor.red,
@@ -707,22 +721,8 @@ class _GameScreenState extends State<GameScreen>
                             PlayerColor.yellow,
                           ], showRollHint: constraints.maxHeight < 600),
                           const SizedBox(height: 12),
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: ivory,
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: gold.withValues(alpha: .7),
-                              ),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Colors.black26,
-                                  blurRadius: 14,
-                                  offset: Offset(0, 5),
-                                ),
-                              ],
-                            ),
+                          LudogameCard(
+                            padding: const EdgeInsets.all(16),
                             child: _controls(),
                           ),
                         ],
@@ -1058,13 +1058,20 @@ class _GameScreenState extends State<GameScreen>
               children: [
                 Container(
                   key: const ValueKey('handoff-avatar'),
-                  width: 48,
-                  height: 48,
+                  width: 56,
+                  height: 56,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: nextColor,
-                    border: Border.all(color: gold, width: 2),
+                    border: Border.all(color: gold, width: 3),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Colors.black26,
+                        offset: Offset(0, 3),
+                        blurRadius: 6,
+                      ),
+                    ],
                   ),
                   child: Text(
                     next.name.characters.first.toUpperCase(),
@@ -1103,23 +1110,7 @@ class _GameScreenState extends State<GameScreen>
               ],
             ),
             const SizedBox(height: 10),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.info_outline, color: navy, size: 18),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    state.message,
-                    style: const TextStyle(
-                      color: navy,
-                      fontSize: 14,
-                      height: 1.35,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            LudogameInfoBanner(state.message),
             if (widget.online == null) ...[
               const SizedBox(height: 8),
               Text(
@@ -1165,13 +1156,20 @@ class _GameScreenState extends State<GameScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.online?.reconnecting == true)
-          const Text(
+        if (widget.online?.reconnecting == true) ...[
+          const LudogameInfoBanner(
             'Reconnecting… Waiting for the authoritative match state.',
-            style: TextStyle(color: navy, fontWeight: FontWeight.w700),
           ),
-        if (widget.online?.error != null) Text(widget.online!.error!),
-        if (_social?.notice != null) Text(_social!.notice!, style: const TextStyle(color: navy, fontSize: 13)),
+          const SizedBox(height: 8),
+        ],
+        if (widget.online?.error != null) ...[
+          LudogameErrorBanner(widget.online!.error!),
+          const SizedBox(height: 8),
+        ],
+        if (_social?.notice != null) ...[
+          LudogameInfoBanner(_social!.notice!),
+          const SizedBox(height: 8),
+        ],
         Semantics(
           liveRegion: true,
           child: Text(
@@ -1255,8 +1253,8 @@ class _GameScreenState extends State<GameScreen>
             children: state.pending.map((roll) {
               final legal = LudoRules.legalTokens(state, roll.id).isNotEmpty;
               return SizedBox(
-                width: 52,
-                height: 48,
+                width: 56,
+                height: 52,
                 child: OutlinedButton(
                   key: ValueKey('number-${roll.id}'),
                   style: OutlinedButton.styleFrom(
@@ -1294,7 +1292,30 @@ class _GameScreenState extends State<GameScreen>
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Icon(Icons.emoji_events_rounded, color: gold, size: 70),
+        Center(
+          child: Container(
+            width: 96,
+            height: 96,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: ivory,
+              border: Border.all(color: gold, width: 3),
+              boxShadow: const [
+                BoxShadow(
+                  color: Colors.black26,
+                  offset: Offset(0, 4),
+                  blurRadius: 10,
+                ),
+              ],
+            ),
+            child: const Icon(
+              Icons.emoji_events_rounded,
+              color: gold,
+              size: 56,
+            ),
+          ),
+        ),
         const SizedBox(height: 16),
         const Text(
           'Match Results',
@@ -1305,33 +1326,27 @@ class _GameScreenState extends State<GameScreen>
             fontWeight: FontWeight.w800,
           ),
         ),
+        const SizedBox(height: 8),
+        Center(
+          child: Container(height: 3, width: 44, color: gold),
+        ),
         const SizedBox(height: 28),
         if (state.isDraw)
-          const Text(
+          const LudogameInfoBanner(
             'DRAW — No remaining player can ever move.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: ivory,
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-            ),
           ),
         if (state.mode == MatchMode.sathi && !state.isDraw)
           for (final team in [state.winningTeam, 1 - state.winningTeam])
-            Container(
-              margin: const EdgeInsets.only(bottom: 14),
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: ivory,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: gold),
-              ),
-              child: Text(
-                '${state.players.where((p) => p.color.index % 2 == team).map((p) => p.name).join(' + ')} — ${team == state.winningTeam ? 'WINNER' : 'LOSER'}',
-                style: const TextStyle(
-                  color: navy,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: LudogameCard(
+                child: Text(
+                  '${state.players.where((p) => p.color.index % 2 == team).map((p) => p.name).join(' + ')} — ${team == state.winningTeam ? 'WINNER' : 'LOSER'}',
+                  style: const TextStyle(
+                    color: navy,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ),
@@ -1342,8 +1357,15 @@ class _GameScreenState extends State<GameScreen>
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
               color: ivory,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(color: playerColors[player.color]!, width: 2),
+              boxShadow: const [
+                BoxShadow(
+                  color: Colors.black26,
+                  blurRadius: 10,
+                  offset: Offset(0, 4),
+                ),
+              ],
             ),
             child: Text(
               '${entry.$1 + 1}. ${player.name} — ${entry.$1 == 0
