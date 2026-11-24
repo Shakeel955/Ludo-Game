@@ -1,6 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/ludo_app.dart' show PageShell;
+import '../../app/ludo_app.dart'
+    show
+        PageShell,
+        LudogameErrorBanner,
+        LudogameInfoBanner,
+        LudogameSectionTitle,
+        LudogameSuccessBanner;
+import '../game_board/board_view.dart' show gold, ivory, navy;
 import '../../services/account_gateway.dart';
 
 enum AccountForm { signIn, register, reset, updatePassword }
@@ -24,6 +31,7 @@ class _AccountScreenState extends State<AccountScreen> {
   final form = GlobalKey<FormState>();
   late AccountForm current = widget.initial;
   bool busy = false;
+  bool showPassword = false;
   String? message;
   @override
   void dispose() {
@@ -32,6 +40,12 @@ class _AccountScreenState extends State<AccountScreen> {
     super.dispose();
   }
 
+  String get subtitle => switch (current) {
+    AccountForm.signIn => 'Sign in to play online with friends.',
+    AccountForm.register => 'Create an account to play online.',
+    AccountForm.reset => 'We will send you a reset link.',
+    AccountForm.updatePassword => 'Choose a new password for your account.',
+  };
   String get title => switch (current) {
     AccountForm.signIn => 'Sign In',
     AccountForm.register => 'Create Account',
@@ -89,10 +103,30 @@ class _AccountScreenState extends State<AccountScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Center(
+              child: Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: navy,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: gold, width: 3),
+                ),
+                child: const Icon(Icons.person_outline, color: ivory, size: 36),
+              ),
+            ),
+            const SizedBox(height: 16),
+            LudogameSectionTitle(title, icon: Icons.lock_outline),
+            const SizedBox(height: 8),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 15, color: navy),
+            ),
+            const SizedBox(height: 20),
             if (!widget.accounts.configured)
               const Padding(
                 padding: EdgeInsets.only(bottom: 20),
-                child: Text(
+                child: LudogameInfoBanner(
                   'Sign in is unavailable right now. Offline play is available.',
                 ),
               ),
@@ -115,7 +149,6 @@ class _AccountScreenState extends State<AccountScreen> {
               TextFormField(
                 controller: password,
                 key: const ValueKey('account-password'),
-                obscureText: true,
                 enableSuggestions: false,
                 autocorrect: false,
                 autofillHints: [
@@ -123,7 +156,20 @@ class _AccountScreenState extends State<AccountScreen> {
                       ? AutofillHints.password
                       : AutofillHints.newPassword,
                 ],
-                decoration: const InputDecoration(labelText: 'Password'),
+                decoration: InputDecoration(
+                  labelText: 'Password',
+                  suffixIcon: IconButton(
+                    onPressed: () =>
+                        setState(() => showPassword = !showPassword),
+                    tooltip: showPassword ? 'Hide password' : 'Show password',
+                    icon: Icon(
+                      showPassword
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                    ),
+                  ),
+                ),
+                obscureText: !showPassword,
                 validator: (value) => value != null && value.length >= 6
                     ? null
                     : 'Use at least 6 characters.',
@@ -133,30 +179,42 @@ class _AccountScreenState extends State<AccountScreen> {
             if (message != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
-                child: Semantics(liveRegion: true, child: Text(message!)),
+                child:
+                    message!.startsWith('If eligible') ||
+                        message!.startsWith('Check your email')
+                    ? LudogameSuccessBanner(message!)
+                    : LudogameErrorBanner(message!),
               ),
             FilledButton(
               onPressed: busy || !widget.accounts.configured ? null : submit,
               child: Text(busy ? 'Please wait…' : title),
             ),
             if (current == AccountForm.signIn) ...[
-              TextButton(
-                onPressed: busy
-                    ? null
-                    : () => setState(() {
-                        current = AccountForm.register;
-                        message = null;
-                      }),
-                child: const Text('Create Account'),
-              ),
-              TextButton(
-                onPressed: busy
-                    ? null
-                    : () => setState(() {
-                        current = AccountForm.reset;
-                        message = null;
-                      }),
-                child: const Text('Forgot Password?'),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => setState(() {
+                              current = AccountForm.register;
+                              message = null;
+                            }),
+                      child: const Text('Create Account'),
+                    ),
+                  ),
+                  Expanded(
+                    child: TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => setState(() {
+                              current = AccountForm.reset;
+                              message = null;
+                            }),
+                      child: const Text('Forgot Password?'),
+                    ),
+                  ),
+                ],
               ),
             ] else if (current != AccountForm.updatePassword)
               TextButton(
