@@ -1,7 +1,19 @@
 # Acceptance execution record — AT-01..70 and AT-ADM-01..20
 
-Date: 2026-11-24 (overnight background run). Branch: `muse-development`,
-head `e15bb8b` + the unpushed work in `~/workspace/ludo-matchmaking/`.
+Date: 2026-11-24 (overnight background run + late AI/dice/SRS run).
+Branch: `muse-development`, head `e7fa6d0` (pushed) + the unpushed work in
+`~/workspace/ludo-matchmaking/` (AI pacing + dice redesign + goti hop,
+chat-draft fix, AT-42/43/64/66 automation).
+
+Late run 2026-11-24 23:37–24:00 PKT: after the owner's report that the AI
+turn was unreadably fast and the goti hop flashed past, the AI turn was
+staged (thinking ~1s, ~650ms die tumble, ~600ms reading pause, hop wait),
+the hop was slowed to ~190ms/cell with a trail + gold glow, the die was
+redesigned with a state label, and the chat draft was made to survive the
+drawer closing. Counts moved from 39/24/6/1 to 43/20/6/1 (AT-42, AT-43,
+AT-64, AT-66 now PASS). Everything else below is unchanged: the remaining
+PARTIAL/MANUAL items need the live backend, a real device, or an owner
+decision — see §4 and the gap table in `~/workspace/ludo-matchmaking/STATUS.md`.
 SRS: Master SRS v1.6 (`workspace/user/files/pasted-text.txt`).
 
 ## How to read this
@@ -65,13 +77,13 @@ Flutter results this run: see `~/workspace/ludo-matchmaking/STATUS.md`
 | AT-39 | MANUAL | Rule migration while a match is active. Needs a live migration run. |
 | AT-40 | BLOCKED | Ads consent: no consent gate exists; ads are non-personalized test ads and the privacy notice says so. Needs the owner's ads/consent policy (G-ADS/G-PRIVACY). |
 | AT-41 | PASS | `offline_flow_test.dart`, `individual_flow_test.dart` — Same Phone 2/3/4 humans, pass-and-play. |
-| AT-42 | PARTIAL | 3-seat mixed (2H+1AI) is covered by the rules/setup tests; a dedicated Same Phone UI run is MANUAL. |
-| AT-43 | PARTIAL | Same as AT-42 for 3H+1AI. |
+| AT-42 | PASS | `ai_dice_animation_test.dart` — Same Phone 3 seats, Green seat set to AI in the setup UI, match starts with exactly 2 humans + 1 AI. |
+| AT-43 | PASS | `ai_dice_animation_test.dart` — Same Phone 4 seats, Blue seat set to AI in the setup UI, match starts with exactly 3 humans + 1 AI. |
 | AT-44 | PARTIAL | `matchmaking_test.dart` — 2H+1AI roster starts a real three-seat match (local/dev). A live 2H+1AI room needs the deployed backend. |
 | AT-45 | PARTIAL | Same as AT-44 for 3H+1AI. |
 | AT-46 | PASS | `profile_test.dart` — photo policy, metadata stripped, square thumbnail. |
 | AT-47 | PARTIAL | `profile_test.dart` — username policy. The updated name beside the Home in a live room is MANUAL. |
-| AT-48 | PARTIAL | Die beside the active Home is covered (`room_flow_test.dart`, `individual_flow_test.dart`); the Human→AI→Human sequence on one board is MANUAL. |
+| AT-48 | PARTIAL | Die beside the active Home is covered (`room_flow_test.dart`, `individual_flow_test.dart`); AI pacing/tumble/hop-wait is covered (`ai_dice_animation_test.dart`). The Human→AI→Human sequence on one board is still MANUAL (visual/device). |
 | AT-49 | PARTIAL | Mic badges beside remote avatars are in the board code (`game_screen.dart`); a two-device live check is MANUAL. |
 | AT-50 | MANUAL | Two simultaneous voice streams. Needs LiveKit live + two devices. |
 | AT-51 | PARTIAL | `SocialSession` is only created for online rooms (code); an offline run showing no mic/chat controls is MANUAL. |
@@ -87,15 +99,15 @@ Flutter results this run: see `~/workspace/ludo-matchmaking/STATUS.md`
 | AT-61 | PARTIAL | Four round portraits + names are in the board layout tests; the "no rectangular cards" check is MANUAL (visual). |
 | AT-62 | PASS | `room_flow_test.dart`, `individual_flow_test.dart` — exactly one usable die, beside the active player's portrait. |
 | AT-63 | PARTIAL | `ui_polish_test.dart` — chat sheet empty state + send control. The live drawer on the board is MANUAL. |
-| AT-64 | MANUAL | Draft message survives drawer close/reopen mid-turn. Needs a live match run. |
+| AT-64 | PASS | `ui_polish_test.dart` — chat draft survives closing and reopening the drawer: the draft lives on `SocialSession`, not the sheet, so it is kept unsent and unduplicated. (Live-match re-check still listed in §3 for completeness.) |
 | AT-65 | MANUAL | Four phones, one shared turn, mic badges never move. Needs four devices + live backend. |
-| AT-66 | PARTIAL | Start arrows (0/13/26/39) and stars (8/21/34/47) are asserted in `board_topology_test.dart`. Comparing against the owner's structural sample JSON is MANUAL. |
+| AT-66 | PASS | `rules_engine_test.dart` — AT-66/70 geometry matches the frozen source fixture `test/fixtures/ludo_board_v1.json` (owner's sample): all 52 outer-track coordinates, starts, safe/star indices, home lanes, home-entry indices, and the 225-cell partition. The visual half is `board_topology_test.dart`. |
 | AT-67 | PARTIAL | Legal-token glow/pulse is covered (`token_move_animation_test.dart`, `game_feedback_test.dart`); the 5-with-yard-pieces visual is MANUAL. |
 | AT-68 | PARTIAL | Same as AT-67 for die 6 yard-entry highlight. |
 | AT-69 | PARTIAL | Pair shield within one cell is in the painter code and `sathi_rules_test.dart`; the crowded-track visual is MANUAL. |
 | AT-70 | PASS | `board_topology_test.dart` — 225 = 144 yard + 52 outer + 20 lane + 9 center; home is (7,7) for every color. |
 
-Counts: PASS 39, PARTIAL 24, MANUAL 6, BLOCKED 1.
+Counts: PASS 43, PARTIAL 20, MANUAL 6, BLOCKED 1.
 
 ## 2. AT-ADM-01..20
 
@@ -127,11 +139,11 @@ Counts: PASS 6, PARTIAL 7, MANUAL 7.
 ## 3. Manual runs still needed (owner / real device)
 
 1. Install the debug APK from `muse-development` on a real phone and play a full offline match (AT-01, AT-02, AT-41, AT-56).
-2. Two phones on the live backend: private room create/join, Sathi invite, random match, chat, mic states, forfeit/reconnect (AT-05, AT-06, AT-13, AT-27, AT-29, AT-49, AT-50, AT-52, AT-60, AT-63–65).
+2. Two phones on the live backend: private room create/join, Sathi invite, random match, chat, mic states, forfeit/reconnect (AT-05, AT-06, AT-13, AT-27, AT-29, AT-49, AT-50, AT-52, AT-60, AT-63, AT-65). AT-64 is now automated; a live re-check is optional, not required.
 3. Four phones for AT-65 (shared turn + mic badges).
 4. Voice permission denied run (AT-28); screen-reader pass (AT-35).
 5. Admin console in a browser at phone + desktop sizes, with seeded users/reports (AT-ADM-03, 05, 12, 13, 17–19).
-6. Compare the board against the owner's structural sample `ludo_board_v1.json` (AT-66, AT-70 visual half).
+6. Visual half of AT-70: eyeball the rendered board against the owner's design images (the coordinate half is automated, AT-66 PASS).
 
 ## 4. Blocked items (exact owner input needed)
 
