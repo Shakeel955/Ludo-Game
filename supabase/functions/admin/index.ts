@@ -67,6 +67,50 @@ export async function handle(request:Request) {
       return reply({role,rows});
     }
     if(operation==='audit')return reply({role,rows:await service.request(`/rest/v1/admin_audit?select=actor_id,action,target,reason,occurred_at${owner?'':`&actor_id=eq.${user}`}&order=occurred_at.desc&${page}`)});
+    if(operation==='sanctions') {
+      // ADM-FR-008/014: sanctions on one player, newest first. Moderators
+      // only see players on cases assigned to them (same scope as match).
+      if(typeof input.id!=='string'||!uuid.test(input.id))throw new ApiError(400,'INVALID_ID');
+      if(!owner){
+        const cases=await service.request(`/rest/v1/reports?assigned_staff=eq.${user}&target_id=eq.${input.id}&select=id&limit=1`);
+        if(!cases[0])throw new ApiError(403,'ACCESS_DENIED');
+      }
+      return reply({role,rows:await service.request(`/rest/v1/player_sanctions?user_id=eq.${input.id}&select=id,action,reason,expires_at,active,created_at&order=created_at.desc`)});
+    }
+    if(operation==='sanction') {
+      // ADM-FR-008/014: Warning, Chat Restriction, Suspension. Action +
+      // policy reason + confirmation (the console asks twice for
+      // suspension); the server checks the role and writes the immutable
+      // audit entry inside the RPC. Durations are explicit per sanction
+      // until the owner approves fixed durations (G-ADMIN/G-PRIVACY).
+      if(typeof input.id!=='string'||!uuid.test(input.id)||typeof input.actionId!=='string'||!uuid.test(input.actionId)||
+          !['warning','chat_restriction','suspension'].includes(String(input.action))||
+          typeof input.reason!=='string'||input.reason.trim().length<3||input.reason.length>500)throw new ApiError(400,'INVALID_ACTION');
+      const duration: unknown = input.durationDays ?? null;
+      if(input.action!=='warning'&&(!Number.isInteger(duration)||(duration as number)<1||(duration as number)>365))throw new ApiError(400,'INVALID_ACTION');
+      if(input.action==='warning'&&duration!==null)throw new ApiError(400,'INVALID_ACTION');
+      const result=await service.request('/rest/v1/rpc/admin_sanction_player',{
+        method:'POST',body:JSON.stringify({p_staff:user,p_target:input.id,p_action:input.action,
+          p_reason:input.reason.trim(),p_action_id:input.actionId,p_duration_days:duration}),
+      });
+      return reply({role,result});
+    }
+    if(operation==='changeRole') {
+      // ADM-FR-021: Owner-only role management. Second confirmation and
+      // high-trust authentication happen in the console (two dialogs, and
+      // the session is re-validated on every request); the RPC enforces
+      // the version check and the final-Owner rule.
+      if(!owner)throw new ApiError(403,'ACCESS_DENIED');
+      if(typeof input.id!=='string'||!uuid.test(input.id)||typeof input.actionId!=='string'||!uuid.test(input.actionId)||
+          !['owner_admin','moderator'].includes(String(input.role))||
+          !Number.isInteger(input.expectedVersion)||
+          typeof input.reason!=='string'||input.reason.trim().length<3||input.reason.length>500)throw new ApiError(400,'INVALID_ACTION');
+      const result=await service.request('/rest/v1/rpc/admin_change_role',{
+        method:'POST',body:JSON.stringify({p_staff:user,p_target:input.id,p_role:input.role,
+          p_reason:input.reason.trim(),p_action:input.actionId,p_expected:input.expectedVersion}),
+      });
+      return reply({role,result});
+    }
     if(operation==='match') {
       if(typeof input.id!=='string'||!uuid.test(input.id))throw new ApiError(400,'INVALID_ID');
       if(!owner) {

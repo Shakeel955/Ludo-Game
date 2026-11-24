@@ -111,6 +111,55 @@ Deno.test('Moderator cannot read revenue/settings or invoke dice/token mutation'
     assert(writes===0);
   }finally{globalThis.fetch=original;}
 });
+Deno.test('Moderator cannot change roles; owner sanction validates before any write',async()=>{
+  const original=globalThis.fetch;
+  let writes=0;
+  globalThis.fetch=async(url,options)=>{
+    if(options?.method==='POST')writes++;
+    const path=String(url);
+    if(path.endsWith('/auth/v1/user'))return json({id:user});
+    if(path.includes('/admin_accounts?'))return json([{role:'moderator'}]);
+    return json([]);
+  };
+  try{
+    // Moderators cannot touch roles at all.
+    assert((await admin(request({operation:'changeRole',id:other,role:'moderator',
+      reason:'review',actionId:id,expectedVersion:0}))).status===403);
+    // An invalid sanction action is rejected before the RPC is called.
+    const bad=await admin(request({operation:'sanction',id:other,action:'ban',
+      reason:'review',actionId:id}));
+    assert(bad.status===400);
+    // A suspension without a duration is rejected before any write.
+    const noDuration=await admin(request({operation:'sanction',id:other,
+      action:'suspension',reason:'review',actionId:id}));
+    assert(noDuration.status===400);
+    assert(writes===0);
+  }finally{globalThis.fetch=original;}
+});
+Deno.test('Owner sanction and role change reach the RPCs with idempotency keys',async()=>{
+  const original=globalThis.fetch;
+  const calls: unknown[]=[];
+  globalThis.fetch=async(url,options)=>{
+    const path=String(url);
+    if(path.endsWith('/auth/v1/user'))return json({id:user});
+    if(path.includes('/admin_accounts?'))return json([{role:'owner_admin'}]);
+    if(options?.method==='POST'){calls.push(JSON.parse(String(options.body)));return json({sanction:'warning'});}
+    return json([]);
+  };
+  try{
+    const sanctioned=await admin(request({operation:'sanction',id:other,action:'warning',
+      reason:'first warning',actionId:id}));
+    assert(sanctioned.status===200);
+    const changed=await admin(request({operation:'changeRole',id:other,role:'moderator',
+      reason:'new moderator',actionId:id,expectedVersion:2}));
+    assert(changed.status===200);
+    assert(calls.length===2);
+    assert((calls[0] as Record<string, unknown>).p_action==='warning');
+    assert((calls[0] as Record<string, unknown>).p_action_id===id);
+    assert((calls[1] as Record<string, unknown>).p_role==='moderator');
+    assert((calls[1] as Record<string, unknown>).p_expected===2);
+  }finally{globalThis.fetch=original;}
+});
 Deno.test('Owner also has no Admin route to modify gameplay or revenue records',async()=>{
   const original=globalThis.fetch;
   let writes=0;
@@ -124,6 +173,127 @@ Deno.test('Owner also has no Admin route to modify gameplay or revenue records',
   }finally{globalThis.fetch=original;}
 });
 
+Deno.test('Online room lifecycle end to end: create, join, start, roll, move, retry',async()=>{
+  // In-memory stand-in for PostgREST + the room RPCs, so the real room
+  // handler + rules engine run end to end without a live database.
+  const userA='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const userB='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const roomId='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const matchId='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  type RoomRow={id:string;code:string;host_id:string;player_count:number;mode:string;status:string;version:number};
+  type MemberRow={room_id:string;user_id:string;color:string;join_order:number;connected:boolean;disconnected_at:string|null;mic_on:boolean;left_at:string|null};
+  type MatchRow={id:string;room_id:string;state:unknown;version:number;action_deadline:string|null};
+  type ActionRow={match_id:string;action_id:string;user_id:string;request_hash:string;state:unknown};
+  const rooms: RoomRow[]=[]; const members: MemberRow[]=[]; const matches: MatchRow[]=[]; const actions: ActionRow[]=[];
+  const profiles=[{user_id:userA,display_name:'Red'},{user_id:userB,display_name:'Yellow'}];
+  const original=globalThis.fetch;
+  const originalRandom=crypto.getRandomValues;
+  // Deterministic die: secureIndex(6) returns queue values mod 6.
+  // create consumes 6 values for the room code, join 1 for the starter,
+  // then the rolls draw 5 (die 6) and 0 (die 1).
+  const randomQueue=[0,0,0,0,0,0,0,5,0];
+  try{
+    Object.defineProperty(crypto,'getRandomValues',{value:(array: ArrayBufferView)=>{
+      const view=array as Uint32Array; view[0]=randomQueue.shift()??0; return array;
+    },configurable:true});
+    globalThis.fetch=async(url,options)=>{
+      const path=String(url);
+      const method=options?.method??'GET';
+      const rawHeaders=(options as {headers?:unknown} | undefined)?.headers;
+      const auth=rawHeaders instanceof Headers
+        ? rawHeaders.get('authorization')??''
+        : (rawHeaders as Record<string,string> | undefined)?.['authorization']??'';
+      if(path.endsWith('/auth/v1/user')){
+        return json({id:auth.includes('token-b')?userB:userA});
+      }
+      const bodyText=typeof options?.body==='string'?options.body:'';
+      const payload=bodyText?JSON.parse(bodyText):null;
+      if(path.includes('/rest/v1/rpc/create_private_room')&&method==='POST'){
+        rooms.push({id:roomId,code:payload.p_code,host_id:payload.p_user,player_count:payload.p_count,mode:payload.p_mode,status:'waiting',version:0});
+        members.push({room_id:roomId,user_id:payload.p_user,color:'red',join_order:1,connected:true,disconnected_at:null,mic_on:false,left_at:null});
+        return json(roomId);
+      }
+      if(path.includes('/rest/v1/rpc/join_private_room')&&method==='POST'){
+        const room=rooms.find((r)=>r.code===payload.p_code); if(!room)throw Error('ROOM_UNAVAILABLE');
+        members.push({room_id:room.id,user_id:payload.p_user,color:'yellow',join_order:2,connected:true,disconnected_at:null,mic_on:false,left_at:null});
+        room.version+=1; return json(room.id);
+      }
+      if(path.includes('/rest/v1/rpc/start_private_match')&&method==='POST'){
+        const room=rooms.find((r)=>r.id===payload.p_room)!;
+        matches.push({id:matchId,room_id:room.id,state:payload.p_state,version:0,action_deadline:new Date(Date.now()+30000).toISOString()});
+        room.status='playing'; room.version+=1; return json(matchId);
+      }
+      if(path.includes('/rest/v1/rpc/commit_match_action')&&method==='POST'){
+        const match=matches.find((m)=>m.id===payload.p_match)!;
+        if(match.version!==payload.p_expected)throw Error('STALE_VERSION');
+        actions.push({match_id:match.id,action_id:payload.p_action,user_id:payload.p_user,request_hash:payload.p_hash,state:payload.p_state});
+        match.state=payload.p_state; match.version=payload.p_expected+1; return json(payload.p_state);
+      }
+      if(path.includes('/rest/v1/rpc/room_presence'))return json({});
+      if(path.includes('/rest/v1/rooms?'))return json(rooms.filter((r)=>path.includes(`id=eq.${r.id}`)));
+      if(path.includes('/rest/v1/room_members?'))return json(members.filter((m)=>m.left_at===null));
+      if(path.includes('/rest/v1/matches?'))return json(matches.map((m)=>({id:m.id,state:m.state,version:m.version,action_deadline:m.action_deadline})));
+      if(path.includes('/rest/v1/match_actions?')){
+        const actionId=path.match(/action_id=eq\.([^&]+)/)?.[1];
+        return json(actions.filter((a)=>a.action_id===actionId));
+      }
+      if(path.includes('/rest/v1/profiles?'))return json(profiles);
+      if(path.includes('/rest/v1/profile_photos?'))return json([]);
+      throw Error(`Unexpected request: ${path}`);
+    };
+    const req=(data: unknown,token:'token-a'|'token-b')=>new Request('http://localhost/function',{
+      method:'POST',headers:{authorization:`Bearer ${token}`},body:JSON.stringify(data),
+    });
+    const actionId=(n:number)=>`00000000-0000-4000-8000-00000000000${n}`;
+    // Host creates a 2-player Individual room.
+    const created=await room(req({operation:'create',playerCount:2,mode:'individual'},'token-a'));
+    assert(created.status===200);
+    const createdBody=await created.json() as {room:{code:string};members:unknown[]};
+    assert(createdBody.room.code==='AAAAAA');
+    assert((createdBody.members as unknown[]).length===1);
+    // Second player joins by code; the room fills and the match starts.
+    const joined=await room(req({operation:'join',code:'AAAAAA'},'token-b'));
+    assert(joined.status===200);
+    const joinedBody=await joined.json() as {match:{state:{version:number;players:{progress:number[]}[]}}|null;members:unknown[]};
+    assert((joinedBody.members as unknown[]).length===2);
+    assert(joinedBody.match!==null);
+    assert(joinedBody.match!.state.version===0);
+    // Red rolls 6 then 1; both dice are server-drawn.
+    const roll1=await room(req({operation:'roll',roomId,actionId:actionId(1),expectedVersion:0},'token-a'));
+    assert(roll1.status===200);
+    const state1=(await roll1.json() as {state:{version:number;pending:{id:number;value:number}[]}}).state;
+    assert(state1.version===1);
+    assert(state1.pending[0].value===6);
+    const roll2=await room(req({operation:'roll',roomId,actionId:actionId(2),expectedVersion:1},'token-a'));
+    assert(roll2.status===200);
+    const state2=(await roll2.json() as {state:{version:number;pending:{id:number;value:number}[];phase:string}}).state;
+    assert(state2.version===2);
+    assert(state2.pending.map((p)=>p.value).join(',')==='6,1');
+    assert(state2.phase==='movement');
+    // Red moves token 0 out with the 6; the token leaves the yard.
+    const move=await room(req({operation:'move',roomId,actionId:actionId(3),expectedVersion:2,
+      rollId:state2.pending[0].id,token:0},'token-a'));
+    assert(move.status===200);
+    const state3=(await move.json() as {state:{version:number;players:{progress:number[]}[];pending:unknown[]}}).state;
+    assert(state3.version===3);
+    assert(state3.players[0].progress[0]===0);
+    assert(state3.pending.length===1);
+    // AT-30: retrying the same move with the same action id returns the
+    // same committed state and never spends a second die.
+    const retry=await room(req({operation:'move',roomId,actionId:actionId(3),expectedVersion:2,
+      rollId:state2.pending[0].id,token:0},'token-a'));
+    assert(retry.status===200);
+    const retryState=(await retry.json() as {state:{version:number}}).state;
+    assert(retryState.version===3);
+    // Yellow cannot move on Red's turn.
+    const forbidden=await room(req({operation:'move',roomId,actionId:actionId(4),expectedVersion:3,
+      rollId:state2.pending[1].id,token:0},'token-b'));
+    assert(forbidden.status===403);
+  }finally{
+    globalThis.fetch=original;
+    Object.defineProperty(crypto,'getRandomValues',{value:originalRandom,configurable:true});
+  }
+});
 Deno.test('Voice tokens are server-signed, room-scoped, audio-only and apply block lists',async()=>{
   const original=globalThis.fetch;
   const priorUrl=Deno.env.get('LIVEKIT_URL'),priorKey=Deno.env.get('LIVEKIT_API_KEY'),priorSecret=Deno.env.get('LIVEKIT_API_SECRET');
