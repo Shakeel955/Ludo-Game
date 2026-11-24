@@ -27,7 +27,7 @@ class MatchChatSheet extends StatefulWidget {
 }
 
 class _MatchChatSheetState extends State<MatchChatSheet> {
-  final text = TextEditingController();
+  late final text = TextEditingController(text: widget.social.chatDraft);
   Timer? poll;
   SocialSession get social => widget.social;
   @override
@@ -48,6 +48,9 @@ class _MatchChatSheetState extends State<MatchChatSheet> {
   void dispose() {
     poll?.cancel();
     social.removeListener(changed);
+    // Keep the draft on the session (AT-64): closing the drawer must not
+    // lose what was typed.
+    social.chatDraft = text.text;
     text.dispose();
     super.dispose();
   }
@@ -306,6 +309,7 @@ class _MatchChatSheetState extends State<MatchChatSheet> {
                 Expanded(
                   child: TextField(
                     controller: text,
+                    onChanged: (value) => social.chatDraft = value,
                     maxLength: 280,
                     minLines: 1,
                     maxLines: 3,
@@ -321,6 +325,7 @@ class _MatchChatSheetState extends State<MatchChatSheet> {
                       ? null
                       : () async {
                           if (await social.send(text.text, widget.actionId())) {
+                            social.chatDraft = '';
                             text.clear();
                           }
                         },

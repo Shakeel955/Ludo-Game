@@ -301,4 +301,50 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
+
+  testWidgets('Chat draft survives closing and reopening the drawer (AT-64)',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.reset);
+    final gateway = _RoomFixture();
+    final social = SocialSession(_Communication(), transport: _Transport());
+    final room = RoomSession(gateway, gateway.snapshot);
+    addTearDown(room.dispose);
+    addTearDown(social.dispose);
+
+    Future<void> openSheet() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MatchChatSheet(
+              social: social,
+              room: room,
+              actionId: () => 'action-1',
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    await openSheet();
+    // Type a draft and close without sending: nothing is sent. The sheet
+    // is swapped out here to force the real dispose path (in the game it
+    // is a modal bottom sheet closed with the X).
+    await tester.enterText(find.byType(TextField), 'good luck all');
+    await tester.pump();
+    expect(social.chatDraft, 'good luck all');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    // Reopen mid-turn: the draft is still there, unsent, unduplicated.
+    await openSheet();
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller!.text, 'good luck all');
+    expect(social.messages, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+  });
 }

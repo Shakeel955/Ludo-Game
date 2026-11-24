@@ -38,6 +38,11 @@ class SocialSession extends ChangeNotifier {
   /// speaker and chat keep working — the setting gates transmitting only.
   bool micAllowed = true;
   String? notice;
+
+  /// Unsent chat draft (FR-066 / AT-64). It lives on the session, not on
+  /// the chat sheet, so closing the drawer and reopening it mid-turn
+  /// keeps the typed text — no automatic send, no duplicate message.
+  String chatDraft = '';
   List<ChatMessage> messages = [];
   final Set<String> mutedIds = {};
   int _generation = 0;
