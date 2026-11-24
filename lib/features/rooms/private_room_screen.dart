@@ -1,7 +1,14 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/ludo_app.dart' show PageShell;
+import '../../app/ludo_app.dart'
+    show
+        PageShell,
+        LudogameCard,
+        LudogameErrorBanner,
+        LudogameInfoBanner,
+        LudogameSectionTitle;
+import '../game_board/board_view.dart' show gold, navy, playerColors;
 import '../../core/rules/match_state.dart';
 import '../../services/room_gateway.dart';
 import '../../services/result_ads.dart';
@@ -104,9 +111,9 @@ class _PrivateRoomScreenState extends State<PrivateRoomScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
+          const LudogameSectionTitle(
             'Create Private Room',
-            style: Theme.of(context).textTheme.headlineSmall,
+            icon: Icons.add_circle_outline,
           ),
           const SizedBox(height: 16),
           SegmentedButton<int>(
@@ -142,39 +149,59 @@ class _PrivateRoomScreenState extends State<PrivateRoomScreen> {
             ),
           ],
           const SizedBox(height: 16),
-          const Text(
+          const LudogameInfoBanner(
             'You are included in the player count. All seats require real players.',
           ),
           const SizedBox(height: 20),
-          FilledButton(
+          FilledButton.icon(
             onPressed: busy ? null : () => open(join: false),
-            child: const Text('Create Room'),
+            icon: const Icon(Icons.add),
+            label: const Text('Create Room'),
           ),
           const SizedBox(height: 32),
-          Text(
+          const LudogameSectionTitle(
             'Join Private Room',
-            style: Theme.of(context).textTheme.headlineSmall,
+            icon: Icons.group_add_outlined,
           ),
           const SizedBox(height: 16),
           TextField(
             controller: code,
             textCapitalization: TextCapitalization.characters,
             autocorrect: false,
-            decoration: const InputDecoration(labelText: 'Room Code'),
+            decoration: const InputDecoration(
+              labelText: 'Room Code',
+              hintText: 'ABC123',
+              prefixIcon: Icon(Icons.meeting_room_outlined),
+            ),
+            style: const TextStyle(
+              letterSpacing: 4,
+              fontWeight: FontWeight.w800,
+            ),
             maxLength: 6,
             enabled: !busy,
           ),
           const SizedBox(height: 16),
-          OutlinedButton(
+          OutlinedButton.icon(
             onPressed: busy ? null : () => open(join: true),
-            child: const Text('Join Room'),
+            icon: const Icon(Icons.login_outlined),
+            label: const Text('Join Room'),
           ),
           if (busy)
             const Padding(
               padding: EdgeInsets.all(16),
-              child: Center(child: CircularProgressIndicator()),
+              child: Column(
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 12),
+                  Text('Opening room…'),
+                ],
+              ),
             ),
-          if (error != null) Semantics(liveRegion: true, child: Text(error!)),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: LudogameErrorBanner(error!),
+            ),
         ],
       ),
     ),
@@ -278,52 +305,137 @@ class _LobbyState extends State<_Lobby> with WidgetsBindingObserver {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SelectableText(
-                room.code,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 32,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 4,
+              LudogameCard(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 20,
+                ),
+                child: Column(
+                  children: [
+                    const Text(
+                      'Room Code',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: navy,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    SelectableText(
+                      room.code,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 34,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 6,
+                        color: navy,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: room.code));
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Room code copied.')),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.copy),
+                      label: const Text('Copy Room Code'),
+                    ),
+                  ],
                 ),
               ),
-              TextButton.icon(
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: room.code));
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Room code copied.')),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.copy),
-                label: const Text('Copy Room Code'),
-              ),
+              const SizedBox(height: 12),
               Text(
                 '${room.members.length} of ${room.count} real players joined',
                 textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 15, color: navy),
               ),
               const SizedBox(height: 20),
+              const LudogameSectionTitle('Players', icon: Icons.people_outline),
+              const SizedBox(height: 12),
               for (final member in room.members)
-                ListTile(
-                  leading: CircleAvatar(
-                    child: Text(member.username.characters.first.toUpperCase()),
-                  ),
-                  title: Text(member.username),
-                  subtitle: Text(
-                    '${member.color.name} • ${member.connected ? 'Connected' : 'Seat reserved'}${member.id == room.hostId ? ' • Host' : ''}',
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: LudogameCard(
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 22,
+                          backgroundColor: playerColors[member.color],
+                          child: Text(
+                            member.username.characters.first.toUpperCase(),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                member.username,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: navy,
+                                ),
+                              ),
+                              Text(
+                                '${member.color.name[0].toUpperCase()}${member.color.name.substring(1)}${member.id == room.hostId ? ' • Host' : ''}',
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  color: navy,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: member.connected
+                                ? const Color(0xFFE6F4EA)
+                                : const Color(0xFFF6EEDD),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: gold),
+                          ),
+                          child: Text(
+                            member.connected ? 'Connected' : 'Reserved',
+                            style: const TextStyle(
+                              color: navy,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               if (session.reconnecting)
-                const Text(
-                  'Reconnecting… Your reserved seat is held for up to 90 seconds.',
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: LudogameInfoBanner(
+                    'Reconnecting… Your reserved seat is held for up to 90 seconds.',
+                  ),
                 ),
               if (room.mode == MatchMode.individual)
-                const Text(
+                const LudogameInfoBanner(
                   'The match starts automatically when every required player joins.',
                 ),
               if (room.mode == MatchMode.sathi) ...[
-                const Text('Teams: Red + Yellow • Green + Blue'),
+                const SizedBox(height: 12),
+                const LudogameInfoBanner('Teams: Red + Yellow • Green + Blue'),
                 if (host && room.members.length == 4) ...[
                   for (final isRed in [true, false])
                     Padding(
@@ -362,12 +474,18 @@ class _LobbyState extends State<_Lobby> with WidgetsBindingObserver {
                     child: const Text('Confirm Teams & Start'),
                   ),
                 ] else
-                  const Text(
-                    'Waiting for four players and host team confirmation.',
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: LudogameInfoBanner(
+                      'Waiting for four players and host team confirmation.',
+                    ),
                   ),
               ],
               if (error != null || session.error != null)
-                Text(error ?? session.error!),
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: LudogameErrorBanner(error ?? session.error!),
+                ),
             ],
           ),
         ),
