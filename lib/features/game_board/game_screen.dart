@@ -24,9 +24,14 @@ import 'board_view.dart';
 
 /// The one actionable die. It sits beside the current player's round photo
 /// only (FR-033) and is the roll control: tapping it rolls — there is no
-/// separate roll button. Pips are large and high-contrast so the result is
-/// readable at a glance, and a tap plays a short tumble before the face
-/// settles on the rolled value.
+/// separate roll button. Prototype #2 look: a white/ivory face with a gold
+/// ring and border, soft shadow, 14dp rounding and large navy pips, so the
+/// result is readable at a glance. A roll plays a visible tumble — the face
+/// cycles while the die wobbles, shakes and bounces, then settles on the
+/// rolled value with a short landing pop. Human and AI rolls use the same
+/// path ([_startTumble]); the roll itself is applied immediately, so the
+/// tumble never delays the game, but the AI turn waits for the tumble and
+/// a short reading pause before its next step (see [_scheduleAi]).
 class _DiePips extends CustomPainter {
   const _DiePips(this.value);
   final int value;
@@ -41,7 +46,7 @@ class _DiePips extends CustomPainter {
     for (final point in points) {
       canvas.drawCircle(
         Offset(point.dx * size.width, point.dy * size.height),
-        size.width * .105,
+        size.width * .12,
         Paint()..color = navy,
       );
     }
@@ -52,12 +57,32 @@ class _DiePips extends CustomPainter {
 }
 
 class GameScreen extends StatefulWidget {
+  /// How long the AI visibly "thinks" before it rolls (or accepts a
+  /// handoff): the thinking ring + "AI is thinking…" label show for this
+  /// long, so an AI turn no longer snaps past unseen.
+  static const aiThinkingDelayDefault = Duration(milliseconds: 1000);
+
+  /// Reading pause after an AI die settles, before the AI moves — the
+  /// rolled number stays readable instead of the token moving at once.
+  static const aiReadDelayDefault = Duration(milliseconds: 600);
+
+  /// How long the "AI has no move — turn passes" banner stays up.
+  static const aiNoMoveDelayDefault = Duration(milliseconds: 900);
+
+  /// Die tumble length, human and AI alike: face cycles + wobble/shake +
+  /// bounce, then a landing pop on the final face.
+  static const tumbleDurationDefault = Duration(milliseconds: 650);
+
   const GameScreen({
     super.key,
     required this.initial,
     required this.newMatch,
     required this.rollDice,
     this.aiDelay = const Duration(milliseconds: 350),
+    this.aiThinkingDelay,
+    this.aiReadDelay,
+    this.aiNoMoveDelay,
+    this.tumbleDuration,
     this.aiNextInt,
     this.onStateChanged,
     this.onLeave,
@@ -70,6 +95,13 @@ class GameScreen extends StatefulWidget {
   final MatchState Function() newMatch;
   final int Function() rollDice;
   final Duration aiDelay;
+
+  /// Injectable AI pacing (tests pass ~1ms so they stay fast; production
+  /// uses the defaults above).
+  final Duration? aiThinkingDelay;
+  final Duration? aiReadDelay;
+  final Duration? aiNoMoveDelay;
+  final Duration? tumbleDuration;
   final int Function(int)? aiNextInt;
   final Future<void> Function(MatchState)? onStateChanged;
   final Future<void> Function()? onLeave;
@@ -95,17 +127,58 @@ class _GameScreenState extends State<GameScreen>
   final _aiRandom = Random.secure();
   Timer? _aiTimer;
 
-  /// Short die tumble (one-shot, ~240ms): the face cycles while the die
-  /// wobbles, then settles on the rolled value. The roll itself is applied
-  /// immediately on tap, so the tumble never delays the game or a test.
+  /// AI pacing (readable turns, not instant ones). [_aiThinking] shows the
+  /// pulsing gold ring + "AI is thinking…" label while the AI pauses
+  /// before it rolls; [_aiReadUntil] holds the next AI step until the
+  /// rolled number has been readable for [aiReadDelay] after the tumble
+  /// settles; [_aiNoMove] shows the no-move banner; [_aiStepKey] resets
+  /// the thinking flag whenever the turn step changes (version/phase).
+  bool _aiThinking = false;
+  bool _aiThinkDone = false;
+  int _aiStepKey = -1;
+  DateTime? _aiReadUntil;
+  bool _aiNoMove = false;
+  String _aiNoMoveName = '';
+  Timer? _aiNoMoveTimer;
+
+  Duration get _aiThinkingDelay =>
+      widget.aiThinkingDelay ?? GameScreen.aiThinkingDelayDefault;
+  Duration get _aiReadDelay =>
+      widget.aiReadDelay ?? GameScreen.aiReadDelayDefault;
+  Duration get _aiNoMoveDelay =>
+      widget.aiNoMoveDelay ?? GameScreen.aiNoMoveDelayDefault;
+  Duration get _tumbleDuration =>
+      widget.tumbleDuration ?? GameScreen.tumbleDurationDefault;
+
+  /// Die tumble (~650ms): the face cycles while the die wobbles, shakes
+  /// and bounces, then settles on the rolled value with a landing pop.
+  /// The roll itself is applied immediately on tap, so the tumble never
+  /// delays the game or a test — except that the AI turn waits for it
+  /// (see [_scheduleAi]). [_rolling] is the visual tumble only; the
+  /// double-tap guard is the short [_rollGuard] below, so a legit second
+  /// (bonus) roll a moment later is not swallowed by the long tumble.
   late final AnimationController _tumble = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 240),
+    duration: const Duration(milliseconds: 650),
+  );
+
+  /// Short landing pop played when the tumble settles on the final face.
+  late final AnimationController _settle = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 180),
+  );
+
+  /// Pulsing ring on the AI avatar while it is thinking.
+  late final AnimationController _aiThinkPulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
   );
   Timer? _tumbleTimer;
   Timer? _faceTimer;
+  Timer? _rollGuardTimer;
   int? _dieFace;
   bool _rolling = false;
+  bool _rollGuard = false;
 
   /// One-shot pulse on the avatar of the player whose turn just started.
   late final AnimationController _turnPulse = AnimationController(
@@ -176,13 +249,17 @@ class _GameScreenState extends State<GameScreen>
     _feedback.stopMusic();
     _tumbleTimer?.cancel();
     _faceTimer?.cancel();
+    _rollGuardTimer?.cancel();
     _tumble.dispose();
+    _settle.dispose();
+    _aiThinkPulse.dispose();
     _turnPulse.dispose();
     _social?.removeListener(_socialChanged);
     _social?.dispose();
     widget.online?.removeListener(_serverChanged);
     widget.online?.dispose();
     _aiTimer?.cancel();
+    _aiNoMoveTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -207,6 +284,17 @@ class _GameScreenState extends State<GameScreen>
     }
   }
 
+  /// The AI turn, staged so it reads stage by stage instead of snapping:
+  /// 1. think (~1s, pulsing gold ring + "AI is thinking…" on the AI avatar)
+  ///    before it rolls or accepts a handoff;
+  /// 2. roll with the same ~650ms tumble a human gets;
+  /// 3. read the settled die for ~600ms;
+  /// 4. move — but only after the goti hop has finished, never cutting it
+  ///    short. While a hop is playing or the die is tumbling, the next step
+  ///    is deferred, not dropped. Human input stays disabled throughout:
+  ///    the die is only tappable for a human seat (see [_dieAction]).
+  /// Reduced motion (FR-043) skips the tumble/hop visuals, but the
+  /// thinking and reading pauses stay, so the AI is still not instant.
   void _scheduleAi() {
     if (widget.online != null ||
         _suspended ||
@@ -216,35 +304,153 @@ class _GameScreenState extends State<GameScreen>
       return;
     }
     final version = state.version;
-    _aiTimer = Timer(widget.aiDelay, () {
-      _aiTimer = null;
-      if (!mounted ||
-          _suspended ||
-          state.version != version ||
-          ModalRoute.of(context)?.isCurrent == false) {
+    final stepKey = version * 4 + state.phase.index;
+    if (stepKey != _aiStepKey) {
+      _aiStepKey = stepKey;
+      _aiThinkDone = false;
+      if (_aiThinking) _setThinking(false);
+    }
+    // Never cut a goti hop short: wait for it, then continue.
+    if (_moveAnimation != null) {
+      final wait =
+          _moveAnimation!.duration + const Duration(milliseconds: 80);
+      _aiTimer = Timer(wait, () {
+        _aiTimer = null;
+        if (mounted) _scheduleAi();
+      });
+      return;
+    }
+    // Never move while the die is still tumbling: wait out the tumble,
+    // then the reading pause set when it settles.
+    if (_rolling) {
+      _aiTimer = Timer(_aiReadDelay, () {
+        _aiTimer = null;
+        if (mounted) _scheduleAi();
+      });
+      return;
+    }
+    if (_aiReadUntil != null) {
+      final remaining = _aiReadUntil!.difference(DateTime.now());
+      if (remaining > Duration.zero) {
+        _aiTimer = Timer(remaining, () {
+          _aiTimer = null;
+          _aiReadUntil = null;
+          if (mounted) _scheduleAi();
+        });
         return;
       }
-      if (state.phase == TurnPhase.turnComplete) {
-        _apply(LudoRules.ready(state, actor: state.active.color));
-      } else if (state.canRoll) {
-        _roll(version);
-      } else {
-        final action = LudoAi.choose(
-          state,
-          state.active.difficulty,
-          nextInt: widget.aiNextInt ?? _aiRandom.nextInt,
+      _aiReadUntil = null;
+    }
+    final needsThinking =
+        state.canRoll || state.phase == TurnPhase.turnComplete;
+    if (needsThinking && !_aiThinkDone) {
+      // Set the flag now (no setState during build — _scheduleAi runs
+      // from build); the post-frame setState paints the thinking state.
+      _aiThinking = true;
+      _aiThinkPulse.repeat();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+      _aiTimer = Timer(_aiThinkingDelay, () {
+        _aiTimer = null;
+        _setThinking(false);
+        _aiThinkDone = true;
+        if (mounted) _doAiStep(version);
+      });
+      return;
+    }
+    _aiTimer = Timer(widget.aiDelay, () {
+      _aiTimer = null;
+      if (mounted) _doAiStep(version);
+    });
+  }
+
+  void _setThinking(bool value) {
+    if (_aiThinking == value && !value) return;
+    if (value) {
+      _aiThinkPulse.repeat();
+    } else {
+      _aiThinkPulse.stop();
+      _aiThinkPulse.reset();
+    }
+    if (mounted) {
+      setState(() => _aiThinking = value);
+    } else {
+      _aiThinking = value;
+    }
+  }
+
+  /// One AI step, after the thinking/reading/hop waits in [_scheduleAi].
+  void _doAiStep(int version) {
+    if (!mounted ||
+        _suspended ||
+        state.version != version ||
+        state.active.seatType != SeatType.ai ||
+        state.phase == TurnPhase.finished ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    if (_moveAnimation != null || _rolling) {
+      _scheduleAi();
+      return;
+    }
+    if (state.phase == TurnPhase.turnComplete) {
+      _apply(LudoRules.ready(state, actor: state.active.color));
+    } else if (state.canRoll) {
+      _rollAi(version);
+    } else {
+      final action = LudoAi.choose(
+        state,
+        state.active.difficulty,
+        nextInt: widget.aiNextInt ?? _aiRandom.nextInt,
+      );
+      if (action != null) {
+        _apply(
+          LudoRules.move(
+            state,
+            actor: state.active.color,
+            rollId: action.rollId,
+            token: action.token,
+          ),
         );
-        if (action != null) {
-          _apply(
-            LudoRules.move(
-              state,
-              actor: state.active.color,
-              rollId: action.rollId,
-              token: action.token,
-            ),
-          );
-        }
+      } else {
+        // No legal move for the AI: say so clearly for ~900ms instead of
+        // an instant, invisible skip. The rules engine normally ends the
+        // turn itself on a dead roll; this covers the move-phase case.
+        _showAiNoMove(state.active.name);
+        _aiTimer = Timer(_aiNoMoveDelay, () {
+          _aiTimer = null;
+          if (mounted) _scheduleAi();
+        });
       }
+    }
+  }
+
+  /// The AI roll: same tumble as a human roll, same rolled value, never
+  /// biased. The roll is applied at once; the tumble + reading pause are
+  /// enforced by [_scheduleAi] before the AI moves.
+  void _rollAi(int version) {
+    if (state.version != version || !state.canRoll) return;
+    final value = widget.rollDice();
+    _startTumble();
+    if (_feedback.reduceMotion) {
+      // No tumble under reduced motion (FR-043) — still keep the reading
+      // pause so the result is not instantly followed by a move.
+      _aiReadUntil = DateTime.now().add(_aiReadDelay);
+    }
+    _apply(LudoRules.roll(state, value, actor: state.active.color));
+  }
+
+  /// Shows "X has no move — turn passes" for [_aiNoMoveDelay], then hides
+  /// it. The banner never blocks play; it only makes the pass visible.
+  void _showAiNoMove(String name) {
+    _aiNoMoveTimer?.cancel();
+    setState(() {
+      _aiNoMove = true;
+      _aiNoMoveName = name;
+    });
+    _aiNoMoveTimer = Timer(_aiNoMoveDelay, () {
+      if (mounted) setState(() => _aiNoMove = false);
     });
   }
 
@@ -276,27 +482,29 @@ class _GameScreenState extends State<GameScreen>
     });
   }
 
-  void _roll(int version) {
-    if (state.version != version || !state.canRoll) return;
-    if (widget.online != null) {
-      if (_canRoll) widget.online!.send('roll', actionId: _actionId());
-      return;
-    }
-    _apply(LudoRules.roll(state, widget.rollDice(), actor: state.active.color));
-  }
-
   /// A human tapping the die: the roll is consumed and applied at once, and
-  /// the die only tumbles visually for ~240ms. The `_rolling` guard makes a
-  /// queued double-tap consume exactly one roll.
+  /// the die tumbles visually for ~650ms (face cycles, wobbles, shakes,
+  /// bounces, then a landing pop on the final face). The short
+  /// [_rollGuard] — not the tumble — stops a queued double-tap consuming
+  /// two rolls, so a legit second (bonus) roll a moment later still works.
   void _rollHuman(int version) {
-    if (_rolling || state.version != version || !state.canRoll) return;
+    if (_rollGuard || state.version != version || !state.canRoll) return;
     if (widget.online != null) {
       if (_canRoll) widget.online!.send('roll', actionId: _actionId());
       return;
     }
     final value = widget.rollDice();
+    _armRollGuard();
     _startTumble();
     _apply(LudoRules.roll(state, value, actor: state.active.color));
+  }
+
+  void _armRollGuard() {
+    _rollGuard = true;
+    _rollGuardTimer?.cancel();
+    _rollGuardTimer = Timer(const Duration(milliseconds: 250), () {
+      _rollGuard = false;
+    });
   }
 
   /// Tap-the-die handoff (FR-062): one tap on the next player's die accepts
@@ -304,7 +512,7 @@ class _GameScreenState extends State<GameScreen>
   /// the tap, so the next human is still identified before they roll; AI
   /// seats are never accepted by tap — the AI timer handles them.
   void _acceptAndRollHuman(int version) {
-    if (_rolling ||
+    if (_rollGuard ||
         state.version != version ||
         state.phase != TurnPhase.turnComplete) {
       return;
@@ -322,14 +530,18 @@ class _GameScreenState extends State<GameScreen>
       return;
     }
     final value = widget.rollDice();
+    _armRollGuard();
     _startTumble();
     final readied = LudoRules.ready(state, actor: state.active.color);
     _apply(LudoRules.roll(readied, value, actor: state.active.color));
   }
 
+  /// Starts the die tumble for a human or an AI roll: the face cycles
+  /// every ~60ms while the die wobbles, shakes and bounces for
+  /// [_tumbleDuration] (~650ms), then settles on the rolled value with a
+  /// short landing pop. Reduced motion (FR-043): no tumble, no cycling
+  /// face — the die shows its final face at once.
   void _startTumble() {
-    // Reduced motion (FR-043): the roll is applied immediately and the
-    // die shows its face at once — no tumble, no cycling face.
     if (_feedback.reduceMotion) return;
     _tumbleTimer?.cancel();
     _faceTimer?.cancel();
@@ -337,20 +549,54 @@ class _GameScreenState extends State<GameScreen>
       _rolling = true;
       _dieFace = 1 + _aiRandom.nextInt(6);
     });
+    _tumble.duration = _tumbleDuration;
     _tumble.forward(from: 0);
     _faceTimer = Timer.periodic(const Duration(milliseconds: 60), (_) {
       if (!mounted) return;
       setState(() => _dieFace = 1 + _aiRandom.nextInt(6));
     });
-    _tumbleTimer = Timer(const Duration(milliseconds: 240), () {
+    _tumbleTimer = Timer(_tumbleDuration, () {
       _faceTimer?.cancel();
       _faceTimer = null;
       if (!mounted) return;
       setState(() {
         _rolling = false;
         _dieFace = null;
+        // After an AI roll settles, hold the result readable for the
+        // reading pause before the AI moves.
+        if (state.active.seatType == SeatType.ai && widget.online == null) {
+          _aiReadUntil = DateTime.now().add(_aiReadDelay);
+        }
       });
+      _settle.forward(from: 0);
     });
+  }
+
+  /// Small state label under the active player's die: whose die it is and
+  /// what it is doing right now. Null when the player is not active (their
+  /// die is not shown at all — FR-033, one die beside the current player).
+  String? _dieLabel(
+    PlayerState player,
+    bool active,
+    VoidCallback? dieAction,
+  ) {
+    if (!active) return null;
+    if (_rolling) {
+      return player.seatType == SeatType.ai
+          ? '${player.name} AI rolling…'
+          : 'Rolling…';
+    }
+    if (_aiThinking && player.seatType == SeatType.ai) {
+      return '${player.name} AI is thinking…';
+    }
+    if (dieAction != null) return 'Tap to roll';
+    if (state.canRoll && player.seatType == SeatType.ai) {
+      return '${player.name} AI rolling…';
+    }
+    if (state.lastRoll != 0 && state.phase == TurnPhase.movement) {
+      return 'Rolled ${state.lastRoll}';
+    }
+    return null;
   }
 
   /// The die beside a player, when it is actionable for that player.
@@ -525,6 +771,13 @@ class _GameScreenState extends State<GameScreen>
     if (state.phase == TurnPhase.finished && next.phase != TurnPhase.finished) {
       _adMatchId = _actionId();
     }
+    // An AI turn that ends with no legal move passes instantly in the
+    // rules engine — show that pass clearly for ~900ms instead of letting
+    // it flash by unseen (the handoff card already carries the reason).
+    final wasAiNoMove =
+        state.active.seatType == SeatType.ai &&
+        next.message.contains('No legal movement remains');
+    final wasAiName = state.active.name;
     // Token-move hop: derived from the two states around the move, before
     // the state is swapped. Purely visual — the state below is already
     // committed — and skipped when reduced motion is on (FR-043) or the
@@ -556,6 +809,7 @@ class _GameScreenState extends State<GameScreen>
     if (seatChanged && !_feedback.reduceMotion) {
       _turnPulse.forward(from: 0);
     }
+    if (wasAiNoMove) _showAiNoMove(wasAiName);
     _save();
     _recordResult();
   }
@@ -685,7 +939,7 @@ class _GameScreenState extends State<GameScreen>
                           );
                     return SingleChildScrollView(
                       key: _scrollViewport,
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -856,6 +1110,15 @@ class _GameScreenState extends State<GameScreen>
                     blurRadius: 10,
                     spreadRadius: 1,
                   ),
+                // While the AI is thinking, its avatar pulses with a
+                // stronger gold ring, so the wait reads as "AI is thinking"
+                // instead of the game being stuck.
+                if (_aiThinking && active && player.seatType == SeatType.ai)
+                  BoxShadow(
+                    color: gold.withValues(alpha: .85),
+                    blurRadius: 16,
+                    spreadRadius: 3,
+                  ),
               ],
             ),
             child: member?.avatarUrl != null
@@ -904,13 +1167,27 @@ class _GameScreenState extends State<GameScreen>
               '${widget.online!.remainingSeconds}s',
               style: const TextStyle(color: gold, fontSize: 12),
             ),
+          if (_aiThinking && active && player.seatType == SeatType.ai)
+            Text(
+              '${player.name} AI is thinking…',
+              key: const ValueKey('ai-thinking-label'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: gold,
+                fontSize: 12,
+                height: 1.2,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
         ],
       ),
     );
     // The die is the roll control (FR-032/033/062): it sits beside the
     // current player's round photo only, and tapping it rolls — in a
     // handoff it accepts the handoff and rolls in the same tap. AI seats
-    // never get a tappable die; the AI timer rolls for them.
+    // never get a tappable die; the AI timer rolls for them. The die stays
+    // 56dp: 60dp overflowed a Row at 2.0 text scale (see STATUS.md), so the
+    // premium look comes from the gold ring, glow and larger pips instead.
     final dieAction = _dieAction(player, actionVersion);
     final dieFace = _dieFace ?? state.lastRoll;
     final dieButton = SizedBox(
@@ -920,17 +1197,21 @@ class _GameScreenState extends State<GameScreen>
         key: const ValueKey('roll-die'),
         style: FilledButton.styleFrom(
           padding: EdgeInsets.zero,
-          backgroundColor: ivory,
+          backgroundColor: const Color(0xFFFFFEF9),
           foregroundColor: navy,
-          disabledBackgroundColor: ivory,
+          disabledBackgroundColor: const Color(0xFFFFFEF9),
           disabledForegroundColor: navy,
-          elevation: 4,
-          shadowColor: const Color(0x66040C1C),
+          elevation: 6,
+          shadowColor: const Color(0x99040C1C),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
             side: BorderSide(
-              color: dieAction != null ? const Color(0xFFFFE7A4) : gold,
-              width: dieAction != null ? 3 : 2,
+              color: _rolling
+                  ? const Color(0xFFFFE7A4)
+                  : dieAction != null
+                  ? const Color(0xFFFFE7A4)
+                  : gold,
+              width: _rolling || dieAction != null ? 3 : 2,
             ),
           ),
         ),
@@ -943,30 +1224,73 @@ class _GameScreenState extends State<GameScreen>
               ),
       ),
     );
-    final die = AnimatedBuilder(
-      animation: _tumble,
-      builder: (_, child) {
-        final t = _tumble.value;
-        return Transform.rotate(
-          angle: sin(t * pi * 2) * .35 * (1 - t),
-          child: Transform.scale(
-            scale: 1 + .12 * sin(t * pi),
-            child: child,
+    // Tumble: wobble + shake + bounce while the face cycles; landing pop
+    // when it settles. Reduced motion skips both (FR-043) — the controllers
+    // simply never run, so the die shows its final face at once.
+    final die = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AnimatedBuilder(
+          animation: _settle,
+          builder: (_, child) {
+            final s = _settle.value;
+            return Transform.scale(
+              scale: 1 + .15 * sin(s * pi),
+              child: child,
+            );
+          },
+          child: AnimatedBuilder(
+            animation: _tumble,
+            builder: (_, child) {
+              final t = _tumble.value;
+              return Transform.translate(
+                offset: Offset(sin(t * pi * 4) * 3 * (1 - t), 0),
+                child: Transform.rotate(
+                  angle: sin(t * pi * 2) * .45 * (1 - t),
+                  child: Transform.scale(
+                    scale: 1 + .14 * sin(t * pi),
+                    child: child,
+                  ),
+                ),
+              );
+            },
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  if (active)
+                    BoxShadow(
+                      color: gold.withValues(
+                        alpha: _rolling ? .8 : .45,
+                      ),
+                      blurRadius: _rolling ? 16 : 10,
+                      spreadRadius: 1,
+                    ),
+                ],
+              ),
+              child: Semantics(
+                key: active ? _dieAnchor : null,
+                button: true,
+                enabled: dieAction != null,
+                label: dieAction != null
+                    ? 'Tap the die to roll for ${player.name}'
+                    : 'Die for ${player.name}. ${state.lastRoll == 0 ? 'Not rolled' : 'Die ${state.lastRoll}'}',
+                child: Tooltip(
+                  message: dieAction != null
+                      ? 'Tap the die to roll'
+                      : 'Current die',
+                  child: dieButton,
+                ),
+              ),
+            ),
           ),
-        );
-      },
-      child: Semantics(
-        key: active ? _dieAnchor : null,
-        button: true,
-        enabled: dieAction != null,
-        label: dieAction != null
-            ? 'Tap the die to roll for ${player.name}'
-            : 'Die for ${player.name}. ${state.lastRoll == 0 ? 'Not rolled' : 'Die ${state.lastRoll}'}',
-        child: Tooltip(
-          message: dieAction != null ? 'Tap the die to roll' : 'Current die',
-          child: dieButton,
         ),
-      ),
+        // Small state label under the die, so it is always clear whose die
+        // it is and what it is doing. It is laid out by [_profile] below
+        // the avatar-and-die row (see [_dieLabelWidget]), not inside the
+        // die column: an OverflowBox here broke layout inside the scroll
+        // view, and widening the die column would overflow the row.
+      ],
     );
     final rank = state.ranks.indexOf(player.color);
     final statusContent = Padding(
@@ -1018,6 +1342,29 @@ class _GameScreenState extends State<GameScreen>
               if (active) ...[const SizedBox(width: 8), die],
             ],
     );
+    // The die's state label sits under the avatar-and-die row, aligned to
+    // the die's side (left for the bottom rows, right for the top rows).
+    final dieLabelText = _dieLabel(player, active, dieAction);
+    final dieLabel = dieLabelText == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                dieLabelText,
+                key: const ValueKey('die-label'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: gold,
+                  fontSize: 11,
+                  height: 1.2,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          );
     if (isLocal) {
       final localWidth = compactSeats ? min(145.0, (paneWidth - 44) / 2) : 145.0;
       return Column(crossAxisAlignment:bottom ? CrossAxisAlignment.end : CrossAxisAlignment.start,children:[
@@ -1025,6 +1372,14 @@ class _GameScreenState extends State<GameScreen>
           SizedBox(width:132,child:identity),
           if(active)Positioned(left:localWidth - 56,top:0,child:die),
         ])),
+        if (dieLabel != null)
+          SizedBox(
+            width: localWidth,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: dieLabel,
+            ),
+          ),
         SizedBox(width:localWidth,child:Align(alignment:Alignment.centerLeft,child:_localSocialControls())),
         statusContent,
       ]);
@@ -1034,7 +1389,17 @@ class _GameScreenState extends State<GameScreen>
         crossAxisAlignment: bottom
             ? CrossAxisAlignment.end
             : CrossAxisAlignment.start,
-        children: [avatarAndDie, statusContent],
+        children: [
+          avatarAndDie,
+          if (dieLabel != null)
+            Align(
+              alignment: bottom
+                  ? Alignment.centerLeft
+                  : Alignment.centerRight,
+              child: dieLabel,
+            ),
+          statusContent,
+        ],
       );
     }
     final status = Flexible(child: statusContent);
@@ -1042,8 +1407,30 @@ class _GameScreenState extends State<GameScreen>
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: bottom
-          ? [status, const SizedBox(width: 8), avatarAndDie]
-          : [avatarAndDie, const SizedBox(width: 8), status],
+          ? [
+              status,
+              const SizedBox(width: 8),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  avatarAndDie,
+                  ?dieLabel,
+                ],
+              ),
+            ]
+          : [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  avatarAndDie,
+                  ?dieLabel,
+                ],
+              ),
+              const SizedBox(width: 8),
+              status,
+            ],
     );
   }
 
@@ -1053,6 +1440,36 @@ class _GameScreenState extends State<GameScreen>
     3 => '3rd',
     _ => '4th',
   };
+
+  /// Gold pill shown while an AI turn passes with no legal move, so the
+  /// pass is seen instead of the turn silently jumping to the next player.
+  Widget _aiNoMoveBanner() => Container(
+    key: const ValueKey('ai-no-move-banner'),
+    margin: const EdgeInsets.only(bottom: 8),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFE7A4),
+      borderRadius: BorderRadius.circular(999),
+      border: Border.all(color: gold, width: 1.5),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.info_outline, color: navy, size: 18),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            '$_aiNoMoveName has no move — turn passes',
+            style: const TextStyle(
+              color: navy,
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget _controls() {
     final actionVersion = state.version;
@@ -1069,6 +1486,10 @@ class _GameScreenState extends State<GameScreen>
       final nextHuman = next.seatType == SeatType.human &&
           (widget.online == null ||
               widget.online!.localColor == next.color);
+      // The no-move reason is a prominent gold banner here, not a small
+      // info box: in the owner's screenshot it was easy to miss inside
+      // the card while the top status line was clipped.
+      final noMove = state.message.contains('No legal movement remains');
       return GestureDetector(
         key: const ValueKey('handoff-card'),
         behavior: HitTestBehavior.opaque,
@@ -1076,6 +1497,44 @@ class _GameScreenState extends State<GameScreen>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (_aiNoMove) _aiNoMoveBanner(),
+            if (noMove) ...[
+              Container(
+                key: const ValueKey('handoff-no-move-banner'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFE7A4),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: gold, width: 2),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.warning_amber_rounded,
+                      color: navy,
+                      size: 22,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'No legal movement remains. Unusable numbers discarded.',
+                        style: const TextStyle(
+                          color: navy,
+                          fontSize: 15,
+                          height: 1.35,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1134,7 +1593,7 @@ class _GameScreenState extends State<GameScreen>
               ],
             ),
             const SizedBox(height: 12),
-            LudogameInfoBanner(state.message),
+            if (!noMove) LudogameInfoBanner(state.message),
             if (widget.online == null) ...[
               const SizedBox(height: 8),
               Text(
@@ -1180,6 +1639,7 @@ class _GameScreenState extends State<GameScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_aiNoMove) _aiNoMoveBanner(),
         if (widget.online?.reconnecting == true) ...[
           const LudogameInfoBanner(
             'Reconnecting… Waiting for the authoritative match state.',
@@ -1261,7 +1721,9 @@ class _GameScreenState extends State<GameScreen>
           ),
         Text(
           state.canRoll
-              ? state.active.seatType == SeatType.ai
+              ? _aiThinking && state.active.seatType == SeatType.ai
+                    ? '${state.active.name} AI is thinking…'
+                    : state.active.seatType == SeatType.ai
                     ? 'Computer is rolling.'
                     : 'Tap your die to roll. Finish all rolls before moving.'
               : inMovement

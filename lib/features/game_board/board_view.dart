@@ -20,13 +20,15 @@ const playerColors = {
 /// transparent overlays in [BoardView] that sit exactly on the drawn tokens,
 /// so a tap on the board moves the token itself (FR-032/034/070).
 ///
-/// A token move also plays a short step-by-step hop along its path
-/// ([TokenMoveAnimation]): the token hops cell by cell instead of jumping,
-/// a captured token shrinks away on the destination cell, and a token
-/// arriving home gets a gold pulse. The animation is purely visual — the
-/// match state is already committed, so it never blocks input, rolls or
-/// the next move — and it is skipped entirely when reduced motion is on
-/// (FR-043).
+/// A token move also plays a slow, readable step-by-step hop along its
+/// path ([TokenMoveAnimation]): the token hops cell by cell instead of
+/// jumping, grows ~25% with a gold glow while travelling, leaves a faint
+/// trail of dots on the cells it crosses, a captured token shrinks away
+/// on the destination cell, and a token arriving home gets a gold pulse.
+/// The animation is purely visual — the match state is already committed,
+/// so it never blocks input, rolls or the next move — and it is skipped
+/// entirely when reduced motion is on (FR-043). The AI turn waits for the
+/// hop to finish (see `GameScreen._scheduleAi`), so no step cuts it short.
 class BoardView extends StatefulWidget {
   const BoardView({
     super.key,
@@ -318,10 +320,11 @@ class TokenMoveAnimation {
   final bool homeEntry;
   int get steps => path.length - 1;
 
-  /// ~90ms per cell, at most ~540ms for a full six — short enough that a
-  /// fast tap never waits on it, long enough to read as movement.
+  /// ~190ms per cell, at least ~400ms for a one-step hop and at most
+  /// ~1140ms for a full six — slow enough to follow cell by cell, so the
+  /// route reads instead of flashing past.
   Duration get duration =>
-      Duration(milliseconds: (steps * 90).clamp(90, 540));
+      Duration(milliseconds: (steps * 190).clamp(400, 1140));
 
   /// Board-unit center of a token at [progress]: the yard slot, a track
   /// or lane cell, or the home triangle at 56. Mirrors the centers
@@ -782,9 +785,11 @@ class BoardArtPainter extends CustomPainter {
   }
 
   /// Draws the token that just moved hopping cell by cell along its path,
-  /// with a small bounce per cell; a captured token shrinks away on the
-  /// destination cell during the last step, and a token arriving home gets
-  /// a gold pulse. No-op when no move is animating.
+  /// with a big bounce per cell, grown ~25% with a gold glow while it
+  /// travels, and a faint trail of dots on the cells it crosses so the
+  /// route stays visible; a captured token shrinks away on the destination
+  /// cell during the last step, and a token arriving home gets a gold
+  /// pulse. No-op when no move is animating.
   void _paintMoveAnimation(Canvas canvas, double u) {
     final anim = moveAnimation;
     if (anim == null || anim.steps < 1) return;
@@ -798,18 +803,60 @@ class BoardArtPainter extends CustomPainter {
     } else {
       frac = scaled - step;
     }
+    // Trail: faint gold dots on every cell of the route (start excluded —
+    // the token just left it), so the eye can follow where it went.
+    for (var i = 1; i < anim.path.length; i++) {
+      final cell = anim.path[i];
+      canvas.drawCircle(
+        Offset(cell.dx * u, cell.dy * u),
+        u * .11,
+        Paint()..color = gold.withValues(alpha: .38),
+      );
+    }
+    canvas.drawPath(
+      Path()
+        ..moveTo(anim.path.first.dx * u, anim.path.first.dy * u)
+        ..addPolygon(
+          anim.path.map((c) => Offset(c.dx * u, c.dy * u)).toList(),
+          false,
+        ),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = u * .05
+        ..color = gold.withValues(alpha: .22),
+    );
     final from = anim.path[step];
     final to = anim.path[step + 1];
     final centerUnits = Offset(
       from.dx + (to.dx - from.dx) * frac,
       from.dy + (to.dy - from.dy) * frac,
     );
-    // One hop per cell: rise mid-cell, land on the next square.
-    final hop = math.sin(frac * math.pi) * u * .30;
+    // One hop per cell: rise mid-cell, land on the next square. The hop is
+    // half a cell high and the token is grown ~25% with a gold glow while
+    // travelling, so it cannot be mistaken for a token sitting still.
+    final hop = math.sin(frac * math.pi) * u * .50;
+    final travellingCenter = Offset(
+      centerUnits.dx * u,
+      centerUnits.dy * u - hop,
+    );
+    const travellingScale = 1.25;
+    canvas.drawCircle(
+      travellingCenter,
+      u * .35 * travellingScale * 1.45,
+      Paint()..color = gold.withValues(alpha: .30),
+    );
+    canvas.drawCircle(
+      travellingCenter,
+      u * .35 * travellingScale * 1.22,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = u * .07
+        ..color = gold,
+    );
     ring(
       canvas,
-      Offset(centerUnits.dx * u, centerUnits.dy * u - hop),
-      u * .35,
+      travellingCenter,
+      u * .35 * travellingScale,
       playerColors[anim.color]!,
       false,
       label: '${anim.token + 1}',
