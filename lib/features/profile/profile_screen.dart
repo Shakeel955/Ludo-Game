@@ -2,7 +2,14 @@ import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/ludo_app.dart' show PageShell;
+import '../../app/ludo_app.dart'
+    show
+        PageShell,
+        LudogameCard,
+        LudogameErrorBanner,
+        LudogameSectionTitle,
+        LudogameSuccessBanner;
+import '../game_board/board_view.dart' show gold, navy;
 import '../../services/profile_gateway.dart';
 import '../../services/profile_photo.dart';
 
@@ -140,72 +147,130 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) => PageShell(
     title: 'My Profile',
     child: loading
-        ? const Center(child: CircularProgressIndicator())
+        ? const Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(height: 16),
+                Text('Loading your profile…'),
+              ],
+            ),
+          )
         : SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: profile == null
-                ? Column(
-                    children: [
-                      Text(message ?? 'Profile unavailable.'),
-                      TextButton(onPressed: load, child: const Text('Retry')),
-                    ],
+                ? LudogameCard(
+                    child: Column(
+                      children: [
+                        const Icon(
+                          Icons.person_off_outlined,
+                          color: navy,
+                          size: 40,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          message ?? 'Profile unavailable.',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: load,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Retry'),
+                        ),
+                      ],
+                    ),
                   )
                 : Form(
                     key: form,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        const LudogameSectionTitle(
+                          'Photo',
+                          icon: Icons.photo_camera_outlined,
+                        ),
+                        const SizedBox(height: 12),
                         Center(
                           child: Semantics(
                             label: photo == null
                                 ? 'Avatar initials fallback'
                                 : 'Square photo preview',
-                            child: ClipOval(
-                              child: SizedBox.square(
-                                dimension: 96,
-                                child: photo != null
-                                    ? Image.memory(
-                                        photo!.thumbnail,
-                                        fit: BoxFit.cover,
-                                      )
-                                    : !removePhoto && profile!.avatarUrl != null
-                                    ? Image.network(
-                                        profile!.avatarUrl!,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, _, _) => _initials(),
-                                      )
-                                    : _initials(),
+                            child: Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(color: gold, width: 3),
+                              ),
+                              child: ClipOval(
+                                child: SizedBox.square(
+                                  dimension: 96,
+                                  child: photo != null
+                                      ? Image.memory(
+                                          photo!.thumbnail,
+                                          fit: BoxFit.cover,
+                                        )
+                                      : !removePhoto &&
+                                            profile!.avatarUrl != null
+                                      ? Image.network(
+                                          profile!.avatarUrl!,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) =>
+                                              _initials(),
+                                        )
+                                      : _initials(),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                        const SizedBox(height: 20),
-                        const Text(
-                          'Photo optional • JPEG, PNG or WebP • Up to 2 MB',
-                          textAlign: TextAlign.center,
+                        const SizedBox(height: 12),
+                        const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.info_outline, size: 16, color: navy),
+                            SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'Photo optional • JPEG, PNG or WebP • Up to 2 MB',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontSize: 14),
+                              ),
+                            ),
+                          ],
                         ),
-                        TextButton(
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
                           onPressed: busy ? null : choosePhoto,
-                          child: const Text('Change Photo'),
+                          icon: const Icon(Icons.photo_camera_outlined),
+                          label: const Text('Change Photo'),
                         ),
                         if (photo != null ||
                             profile!.avatarUrl != null ||
                             profile!.photoPending)
-                          TextButton(
+                          TextButton.icon(
                             onPressed: busy
                                 ? null
                                 : () => setState(() {
                                     photo = null;
                                     removePhoto = true;
                                   }),
-                            child: const Text('Remove Photo'),
+                            icon: const Icon(Icons.delete_outline),
+                            label: const Text('Remove Photo'),
                           ),
                         const SizedBox(height: 20),
+                        const LudogameSectionTitle(
+                          'Username',
+                          icon: Icons.person_outline,
+                        ),
+                        const SizedBox(height: 12),
                         TextFormField(
                           controller: username,
                           key: const ValueKey('profile-username'),
                           decoration: const InputDecoration(
                             labelText: 'Username',
+                            prefixIcon: Icon(Icons.person_outline),
                           ),
                           validator: validateUsername,
                           enabled: !busy,
@@ -214,10 +279,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         if (message != null)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 16),
-                            child: Semantics(
-                              liveRegion: true,
-                              child: Text(message!),
-                            ),
+                            child: message!.startsWith('Profile saved')
+                                ? LudogameSuccessBanner(message!)
+                                : LudogameErrorBanner(message!),
                           ),
                         FilledButton(
                           onPressed: busy ? null : save,
