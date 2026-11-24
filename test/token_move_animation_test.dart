@@ -60,7 +60,7 @@ void main() {
     expect(anim.steps, 1);
     expect(anim.path.first, const Offset(2, 2));
     expect(anim.path.last, const Offset(1.5, 6.5));
-    expect(anim.duration, const Duration(milliseconds: 90));
+    expect(anim.duration, const Duration(milliseconds: 400));
     expect(anim.homeEntry, isFalse);
     expect(anim.captured, isNull);
   });
@@ -83,7 +83,7 @@ void main() {
     expect(anim.path[1], const Offset(2.5, 6.5));
     expect(anim.path[2], const Offset(3.5, 6.5));
     expect(anim.path[3], const Offset(4.5, 6.5));
-    expect(anim.duration, const Duration(milliseconds: 270));
+    expect(anim.duration, const Duration(milliseconds: 570));
   });
 
   test('a capture shrinks the captured token on the destination cell', () {
@@ -126,7 +126,7 @@ void main() {
     expect(anim.path.last, const Offset(7.5, 7.5));
   });
 
-  test('a full six hops in at most ~540ms', () {
+  test('a full six hops in at most ~1140ms', () {
     final before = twoPlayer(
       red: [0, -1, -1, -1],
       redCaptured: true,
@@ -139,7 +139,7 @@ void main() {
     );
     final anim = TokenMoveAnimation.describe(before: before, after: after);
     expect(anim!.steps, 6);
-    expect(anim.duration, const Duration(milliseconds: 540));
+    expect(anim.duration, const Duration(milliseconds: 1140));
   });
 
   testWidgets('BoardView plays the hop and reports completion', (

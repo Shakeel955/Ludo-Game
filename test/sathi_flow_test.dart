@@ -104,6 +104,10 @@ void main() {
             initial: base,
             newMatch: () => base,
             aiDelay: const Duration(milliseconds: 1),
+            aiThinkingDelay: const Duration(milliseconds: 1),
+            aiReadDelay: const Duration(milliseconds: 1),
+            aiNoMoveDelay: const Duration(milliseconds: 1),
+            tumbleDuration: const Duration(milliseconds: 1),
             aiNextInt: (_) => 0,
             rollDice: () {
               rolls++;
