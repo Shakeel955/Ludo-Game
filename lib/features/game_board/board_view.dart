@@ -19,6 +19,14 @@ const playerColors = {
 /// Rendering only. Tokens are drawn by [BoardArtPainter] and tapped through
 /// transparent overlays in [BoardView] that sit exactly on the drawn tokens,
 /// so a tap on the board moves the token itself (FR-032/034/070).
+///
+/// A token move also plays a short step-by-step hop along its path
+/// ([TokenMoveAnimation]): the token hops cell by cell instead of jumping,
+/// a captured token shrinks away on the destination cell, and a token
+/// arriving home gets a gold pulse. The animation is purely visual — the
+/// match state is already committed, so it never blocks input, rolls or
+/// the next move — and it is skipped entirely when reduced motion is on
+/// (FR-043).
 class BoardView extends StatefulWidget {
   const BoardView({
     super.key,
@@ -26,6 +34,8 @@ class BoardView extends StatefulWidget {
     this.legalTokens = const {},
     this.onTokenTap,
     this.reducedMotion = false,
+    this.moveAnimation,
+    this.onMoveAnimationCompleted,
   });
   final MatchState state;
   final Set<int> legalTokens;
@@ -35,6 +45,12 @@ class BoardView extends StatefulWidget {
   /// without motion.
   final bool reducedMotion;
 
+  /// Step-by-step hop for the token that just moved. While it plays, the
+  /// token is hidden at its (already committed) destination and drawn
+  /// travelling along [TokenMoveAnimation.path] instead.
+  final TokenMoveAnimation? moveAnimation;
+  final VoidCallback? onMoveAnimationCompleted;
+
   /// Called with the tapped token's owner and index. Only legal tokens
   /// report a tap; tapping any other token is a deliberate no-op.
   final void Function(PlayerColor color, int token)? onTokenTap;
@@ -42,8 +58,7 @@ class BoardView extends StatefulWidget {
   State<BoardView> createState() => _BoardViewState();
 }
 
-class _BoardViewState extends State<BoardView>
-    with SingleTickerProviderStateMixin {
+class _BoardViewState extends State<BoardView> with TickerProviderStateMixin {
   late final _BoardGame game = _BoardGame(widget.state, widget.legalTokens);
 
   /// One-shot pop played when a fresh set of legal tokens appears, so the
@@ -53,12 +68,36 @@ class _BoardViewState extends State<BoardView>
     duration: const Duration(milliseconds: 380),
   );
 
+  /// Drives a token-move hop ([TokenMoveAnimation.duration]).
+  late final _move = AnimationController(vsync: this);
+
   @override
   void initState() {
     super.initState();
+    _move.addListener(() {
+      game.moveProgress = _move.value;
+    });
+    _move.addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        widget.onMoveAnimationCompleted?.call();
+      }
+    });
     if (widget.legalTokens.isNotEmpty && !widget.reducedMotion) {
       _pop.forward();
     }
+    _startMove(widget.moveAnimation);
+  }
+
+  void _startMove(TokenMoveAnimation? animation) {
+    if (animation == null || widget.reducedMotion) {
+      game.moveAnimation = null;
+      game.moveProgress = 0;
+      return;
+    }
+    game.moveAnimation = animation;
+    game.moveProgress = 0;
+    _move.duration = animation.duration;
+    _move.forward(from: 0);
   }
 
   @override
@@ -66,6 +105,9 @@ class _BoardViewState extends State<BoardView>
     super.didUpdateWidget(oldWidget);
     game.state = widget.state;
     game.legalTokens = widget.legalTokens;
+    if (!identical(widget.moveAnimation, oldWidget.moveAnimation)) {
+      _startMove(widget.moveAnimation);
+    }
     if (widget.reducedMotion) {
       _pop.value = 0;
     } else if (widget.legalTokens.isNotEmpty &&
@@ -77,6 +119,7 @@ class _BoardViewState extends State<BoardView>
   @override
   void dispose() {
     _pop.dispose();
+    _move.dispose();
     super.dispose();
   }
 
@@ -217,6 +260,11 @@ class _BoardGame extends FlameGame {
   _BoardGame(this.state, this.legalTokens);
   MatchState state;
   Set<int> legalTokens;
+
+  /// The token currently hopping, if any, and how far along its path it is
+  /// (0..1). Set from the widget; the Flame loop repaints every frame.
+  TokenMoveAnimation? moveAnimation;
+  double moveProgress = 0;
   @override
   Color backgroundColor() => ivory;
   @override
@@ -225,7 +273,124 @@ class _BoardGame extends FlameGame {
     BoardArtPainter(
       state: state,
       legalTokens: legalTokens,
+      moveAnimation: moveAnimation,
+      moveProgress: moveProgress,
     ).paint(canvas, Size(size.x, size.y));
+  }
+}
+
+/// A token that was captured by the moving token: it sits on the
+/// destination cell until the mover's last step, then shrinks away. It
+/// reappears in its yard in the committed state.
+class CapturedTokenAnimation {
+  const CapturedTokenAnimation({
+    required this.color,
+    required this.token,
+    required this.center,
+  });
+  final PlayerColor color;
+  final int token;
+
+  /// Board-unit center of the cell it was captured on.
+  final Offset center;
+}
+
+/// Step-by-step movement for one token: the board-unit centers it hops
+/// through, from its old square to its new one. Pure data — [describe]
+/// derives it from the two states around a move, so it is unit-testable
+/// without a widget.
+class TokenMoveAnimation {
+  const TokenMoveAnimation({
+    required this.color,
+    required this.token,
+    required this.path,
+    this.captured,
+    this.homeEntry = false,
+  });
+  final PlayerColor color;
+  final int token;
+
+  /// Board-unit centers, first = start square, last = destination.
+  final List<Offset> path;
+  final CapturedTokenAnimation? captured;
+
+  /// True when the token finishes (progress 56) on this move.
+  final bool homeEntry;
+  int get steps => path.length - 1;
+
+  /// ~90ms per cell, at most ~540ms for a full six — short enough that a
+  /// fast tap never waits on it, long enough to read as movement.
+  Duration get duration =>
+      Duration(milliseconds: (steps * 90).clamp(90, 540));
+
+  /// Board-unit center of a token at [progress]: the yard slot, a track
+  /// or lane cell, or the home triangle at 56. Mirrors the centers
+  /// [BoardArtPainter.tokenPlacements] draws.
+  static Offset tokenCenter(PlayerColor color, int progress, int token) {
+    if (progress == -1) {
+      // Yard slot centers, exactly as tokenPlacements draws them.
+      final origin = BoardArtPainter.yards[color]!;
+      return Offset(
+        origin.dx + (token.isEven ? 2 : 4),
+        origin.dy + (token < 2 ? 2 : 4),
+      );
+    }
+    final cell = BoardGeometry.cell(color, progress);
+    return Offset(cell.col + .5, cell.row + .5);
+  }
+
+  /// Returns the animation for a single-token move, or null when the
+  /// transition is not one (rolls, handoffs, forfeits, multi-token
+  /// changes, or a state that jumped more than one version, e.g. a
+  /// reconnect refresh — animating that could misplace tokens).
+  static TokenMoveAnimation? describe({
+    required MatchState before,
+    required MatchState after,
+  }) {
+    if (after.version != before.version + 1) return null;
+    ({PlayerColor color, int token, int old, int next})? mover;
+    ({PlayerColor color, int token, int old})? captured;
+    for (final player in before.players) {
+      final nextPlayer = after.players.firstWhere(
+        (p) => p.color == player.color,
+      );
+      for (var t = 0; t < 4; t++) {
+        final old = player.progress[t];
+        final next = nextPlayer.progress[t];
+        if (old == next) continue;
+        if (next == -1 && old >= 0) {
+          if (captured != null) return null;
+          captured = (color: player.color, token: t, old: old);
+        } else if (next > old || (old == -1 && next == 0)) {
+          if (mover != null) return null;
+          mover = (color: player.color, token: t, old: old, next: next);
+        } else {
+          return null;
+        }
+      }
+    }
+    if (mover == null) return null;
+    if (captured != null && captured.color == mover.color) return null;
+    final path = <Offset>[
+      tokenCenter(mover.color, mover.old, mover.token),
+      for (var p = (mover.old == -1 ? 0 : mover.old + 1);
+          p <= mover.next;
+          p++)
+        tokenCenter(mover.color, p, mover.token),
+    ];
+    return TokenMoveAnimation(
+      color: mover.color,
+      token: mover.token,
+      path: path,
+      captured: captured == null
+          ? null
+          : CapturedTokenAnimation(
+              color: captured.color,
+              token: captured.token,
+              center: tokenCenter(captured.color, captured.old, captured.token),
+            ),
+      homeEntry: mover.next == 56,
+    );
   }
 }
 
@@ -234,10 +399,17 @@ class BoardArtPainter extends CustomPainter {
     required this.state,
     this.legalTokens = const {},
     this.hero = false,
+    this.moveAnimation,
+    this.moveProgress = 0,
   });
   final MatchState state;
   final Set<int> legalTokens;
   final bool hero;
+
+  /// While a move hop plays, the moving token (and a captured token) are
+  /// hidden from their committed spots and drawn travelling instead.
+  final TokenMoveAnimation? moveAnimation;
+  final double moveProgress;
 
   /// How much bigger a legal token is drawn (FR-070: modest size emphasis).
   static const legalScale = 1.18;
@@ -245,12 +417,14 @@ class BoardArtPainter extends CustomPainter {
   /// Every visible token with its board position, visual radius and
   /// legality, in draw order (yard tokens first, then on-track tokens).
   /// The painter and the board tap overlay both use this, so a tap lands
-  /// exactly on the token the player sees.
+  /// exactly on the token the player sees. Tokens in [hiddenTokens] are
+  /// skipped — they are drawn travelling by the move animation instead.
   static List<BoardTokenPlacement> tokenPlacements(
     MatchState state,
     Set<int> legalTokens,
     Size size, {
     bool hero = false,
+    Set<(PlayerColor, int)> hiddenTokens = const {},
   }) {
     final u = size.shortestSide / 15;
     final placements = <BoardTokenPlacement>[];
@@ -262,6 +436,7 @@ class BoardArtPainter extends CustomPainter {
           ? PlayerState(color: color, name: color.name)
           : matches.first;
       for (var t = 0; t < 4; t++) {
+        if (hiddenTokens.contains((color, t))) continue;
         final progress = player.progress[t];
         final legal =
             state.movementOwner.color == color && legalTokens.contains(t);
@@ -509,7 +684,24 @@ class BoardArtPainter extends CustomPainter {
     }
     // Legal tokens are drawn grown with a gold halo (FR-032/070); the tap
     // overlay in BoardView uses these same placements.
-    for (final placement in tokenPlacements(state, legalTokens, size, hero: hero)) {
+    final hidden = <(PlayerColor, int)>{};
+    if (moveAnimation != null) {
+      hidden.add((moveAnimation!.color, moveAnimation!.token));
+      if (moveAnimation!.captured != null) {
+        hidden.add((
+          moveAnimation!.captured!.color,
+          moveAnimation!.captured!.token,
+        ));
+      }
+    }
+    for (final placement
+        in tokenPlacements(
+          state,
+          legalTokens,
+          size,
+          hero: hero,
+          hiddenTokens: hidden,
+        )) {
       ring(
         canvas,
         placement.center,
@@ -519,9 +711,16 @@ class BoardArtPainter extends CustomPainter {
         label: hero ? null : '${placement.token + 1}',
       );
     }
+    _paintMoveAnimation(canvas, u);
     if (state.mode == MatchMode.sathi) {
       final byCell = <Cell, List<BoardTokenPlacement>>{};
-      for (final placement in tokenPlacements(state, legalTokens, size)) {
+      for (final placement
+          in tokenPlacements(
+            state,
+            legalTokens,
+            size,
+            hiddenTokens: hidden,
+          )) {
         if (placement.cell != null) {
           byCell.putIfAbsent(placement.cell!, () => []).add(placement);
         }
@@ -579,6 +778,72 @@ class BoardArtPainter extends CustomPainter {
           }
         }
       }
+    }
+  }
+
+  /// Draws the token that just moved hopping cell by cell along its path,
+  /// with a small bounce per cell; a captured token shrinks away on the
+  /// destination cell during the last step, and a token arriving home gets
+  /// a gold pulse. No-op when no move is animating.
+  void _paintMoveAnimation(Canvas canvas, double u) {
+    final anim = moveAnimation;
+    if (anim == null || anim.steps < 1) return;
+    final total = anim.steps;
+    final scaled = (moveProgress * total).clamp(0.0, total.toDouble());
+    var step = scaled.floor();
+    double frac;
+    if (step >= total) {
+      step = total - 1;
+      frac = 1;
+    } else {
+      frac = scaled - step;
+    }
+    final from = anim.path[step];
+    final to = anim.path[step + 1];
+    final centerUnits = Offset(
+      from.dx + (to.dx - from.dx) * frac,
+      from.dy + (to.dy - from.dy) * frac,
+    );
+    // One hop per cell: rise mid-cell, land on the next square.
+    final hop = math.sin(frac * math.pi) * u * .30;
+    ring(
+      canvas,
+      Offset(centerUnits.dx * u, centerUnits.dy * u - hop),
+      u * .35,
+      playerColors[anim.color]!,
+      false,
+      label: '${anim.token + 1}',
+    );
+    final captured = anim.captured;
+    if (captured != null) {
+      // The captured token waits on the destination cell until the mover's
+      // last step, then shrinks away (it is already back in its yard in
+      // the committed state).
+      final lastStepStart = (total - 1) / total;
+      final scale = moveProgress < lastStepStart
+          ? 1.0
+          : 1 - (moveProgress - lastStepStart) / (1 - lastStepStart);
+      if (scale > .01) {
+        ring(
+          canvas,
+          Offset(captured.center.dx * u, captured.center.dy * u),
+          u * .35 * scale,
+          playerColors[captured.color]!,
+          false,
+          label: '${captured.token + 1}',
+        );
+      }
+    }
+    if (anim.homeEntry && moveProgress > (total - 1) / total) {
+      final homeFrac = (moveProgress - (total - 1) / total) * total;
+      canvas.drawCircle(
+        Offset(7.5 * u, 7.5 * u),
+        u * (.55 + .35 * homeFrac),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = u * .08
+          ..color = gold.withValues(alpha: .8 * (1 - homeFrac * .5)),
+      );
     }
   }
 

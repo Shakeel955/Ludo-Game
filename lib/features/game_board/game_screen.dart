@@ -124,6 +124,16 @@ class _GameScreenState extends State<GameScreen>
   /// [initState] so the toggles take effect for this match.
   late final GameFeedback _feedback;
 
+  /// The token currently hopping along its path, if any. Purely visual:
+  /// the state is already committed when this is set, so it never blocks
+  /// input; cleared when the hop finishes.
+  TokenMoveAnimation? _moveAnimation;
+
+  void _onMoveAnimationCompleted() {
+    if (_moveAnimation == null || !mounted) return;
+    setState(() => _moveAnimation = null);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -515,6 +525,13 @@ class _GameScreenState extends State<GameScreen>
     if (state.phase == TurnPhase.finished && next.phase != TurnPhase.finished) {
       _adMatchId = _actionId();
     }
+    // Token-move hop: derived from the two states around the move, before
+    // the state is swapped. Purely visual — the state below is already
+    // committed — and skipped when reduced motion is on (FR-043) or the
+    // transition is not a single-token move.
+    final move = _feedback.reduceMotion
+        ? null
+        : TokenMoveAnimation.describe(before: state, after: next);
     // FR-043: every local, AI and online transition feeds back here —
     // die rolls and token moves sound and vibrate per the Settings
     // toggles, and nothing else in the screen plays feedback.
@@ -522,6 +539,7 @@ class _GameScreenState extends State<GameScreen>
     final seatChanged = next.activeSeat != state.activeSeat;
     setState(() {
       state = next;
+      _moveAnimation = move;
       if (!state.pending.any((r) => r.id == selectedRoll) ||
           (selectedRoll != null &&
               LudoRules.legalTokens(state, selectedRoll!).isEmpty)) {
@@ -710,6 +728,9 @@ class _GameScreenState extends State<GameScreen>
                                 // legal-token pop; the tokens still grow
                                 // and glow statically so they stay findable.
                                 reducedMotion: _feedback.reduceMotion,
+                                moveAnimation: _moveAnimation,
+                                onMoveAnimationCompleted:
+                                    _onMoveAnimationCompleted,
                                 onTokenTap: (color, token) =>
                                     _moveToken(color, token, boardVersion),
                               ),
@@ -903,8 +924,10 @@ class _GameScreenState extends State<GameScreen>
           foregroundColor: navy,
           disabledBackgroundColor: ivory,
           disabledForegroundColor: navy,
+          elevation: 4,
+          shadowColor: const Color(0x66040C1C),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(14),
             side: BorderSide(
               color: dieAction != null ? const Color(0xFFFFE7A4) : gold,
               width: dieAction != null ? 3 : 2,
@@ -913,9 +936,9 @@ class _GameScreenState extends State<GameScreen>
         ),
         onPressed: dieAction,
         child: dieFace == 0
-            ? const Icon(Icons.casino_outlined, size: 32)
+            ? const Icon(Icons.casino_outlined, size: 34)
             : CustomPaint(
-                size: const Size(40, 40),
+                size: const Size(44, 44),
                 painter: _DiePips(dieFace),
               ),
       ),
@@ -975,8 +998,8 @@ class _GameScreenState extends State<GameScreen>
             textAlign: bottom ? TextAlign.left : TextAlign.right,
             style: const TextStyle(
               color: Color(0xFFDFE6F2),
-              fontSize: 12,
-              height: 1.4,
+              fontSize: 13,
+              height: 1.45,
             ),
           ),
         ],
@@ -1090,17 +1113,18 @@ class _GameScreenState extends State<GameScreen>
                       Text(
                         'Pass to ${next.name}',
                         style: const TextStyle(
-                          fontSize: 20,
+                          fontSize: 21,
                           fontWeight: FontWeight.w800,
                           color: navy,
                         ),
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 3),
                       Text(
                         '${next.color.name[0].toUpperCase()}${next.color.name.substring(1)} \u2022 ${next.finishedCount}/4 home \u2022 ${next.hasCaptured ? 'Home unlocked' : '1 kill to unlock Home'}',
                         style: const TextStyle(
                           color: navy,
-                          fontSize: 13,
+                          fontSize: 14,
+                          height: 1.4,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -1109,7 +1133,7 @@ class _GameScreenState extends State<GameScreen>
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             LudogameInfoBanner(state.message),
             if (widget.online == null) ...[
               const SizedBox(height: 8),
