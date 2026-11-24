@@ -11,6 +11,8 @@ import '../features/profile/profile_screen.dart';
 import '../services/profile_gateway.dart';
 import '../services/room_gateway.dart';
 import '../features/rooms/private_room_screen.dart';
+import '../features/matchmaking/random_match_screen.dart';
+import '../services/matchmaking_gateway.dart';
 import '../features/settings/settings_screen.dart';
 import '../services/result_ads.dart';
 
@@ -297,11 +299,52 @@ class _MainAppState extends State<MainApp> {
                 ),
               ),
             ),
-      '/profile': (_) => widget.accounts.userId != null && profiles != null
+      // FR-010/017/018 (UI-09): Random Match. Guests are sent to sign-in
+      // first and return here after auth (FR-058 / AT-58, same pattern as
+      // With Friends). In dev the gateway is local — no live backend, no
+      // keys. A matched roster starts on the existing GameScreen path as
+      // a local preview; the live online start needs the deployed
+      // matchmaking function (see STATUS.md).
+      '/random': (context) => widget.accounts.userId == null
+          ? AccountScreen(accounts: widget.accounts, successRoute: '/random')
+          : RandomMatchScreen(
+              gateway: LocalMatchmakingGateway(
+                userId: widget.accounts.userId!,
+                displayName: widget.accounts.displayName ?? 'Player',
+              ),
+              onStartMatch: (roster, mode) {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    settings: const RouteSettings(name: '/game'),
+                    builder: (_) => GameScreen(
+                      initial: _create(roster, mode),
+                      newMatch: () => _create(roster, mode),
+                      rollDice: widget.rollDice ?? () => random.nextInt(6) + 1,
+                      onStateChanged: _save,
+                      onLeave: _clear,
+                      resultAds: widget.resultAds,
+                    ),
+                  ),
+                );
+              },
+            ),
+      '/profile': (context) => widget.accounts.userId != null && profiles != null
           ? ProfileScreen(
               profiles: profiles!,
+              accounts: widget.accounts,
               onSaved: (profile) {
                 if (mounted) setState(() => publicProfile = profile);
+              },
+              // FR-045: after deletion, clear the saved match on this
+              // phone and return to Welcome signed out.
+              onDeleted: () async {
+                final navigator = Navigator.of(context);
+                await _clear();
+                if (mounted) {
+                  setState(() => publicProfile = null);
+                  navigator.pushNamedAndRemoveUntil('/', (route) => false);
+                }
               },
             )
           : AccountScreen(accounts: widget.accounts),
@@ -643,7 +686,7 @@ class _Welcome extends StatelessWidget {
     child: LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxHeight < 600;
-        final preferredSize = (constraints.maxWidth * .70).clamp(210.0, 284.0);
+        final preferredSize = (constraints.maxWidth * .70).clamp(210.0, 296.0);
         // Reserve vertical space for the primary action on short phones.
         final illustrationSize = compact
             ? (constraints.maxHeight - 290).clamp(140.0, preferredSize)
@@ -658,7 +701,7 @@ class _Welcome extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: navy,
-                  fontSize: 23,
+                  fontSize: 24,
                   height: 1.2,
                   fontWeight: FontWeight.w800,
                   fontStyle: FontStyle.italic,
@@ -992,6 +1035,13 @@ class _ModeHub extends StatelessWidget {
             Icons.people_outline,
             const Color(0xFF00A46C),
             () => Navigator.pushNamed(context, '/friends'),
+          ),
+          _mode(
+            'Random Match',
+            'Find players online',
+            Icons.shuffle,
+            const Color(0xFF7C4DBE),
+            () => Navigator.pushNamed(context, '/random'),
           ),
           OutlinedButton.icon(
             onPressed: () => Navigator.pushNamed(context, '/settings'),
