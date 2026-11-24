@@ -12,6 +12,13 @@ abstract class AccountGateway {
   Future<void> resetPassword(String email);
   Future<void> updatePassword(String password);
   Future<void> signOut();
+
+  /// FR-045: permanently deletes the signed-in account and its data
+  /// (profile, photo, room memberships) under the approved policy, then
+  /// signs out. The live deletion runs in the `account` edge function
+  /// (service role) — it is source only until the owner approves the
+  /// policy (G-PRIVACY) and the function is deployed.
+  Future<void> deleteAccount();
 }
 
 class UnavailableAccounts implements AccountGateway {
@@ -38,6 +45,9 @@ class UnavailableAccounts implements AccountGateway {
       Future.error(StateError('Accounts unavailable'));
   @override
   Future<void> signOut() async {}
+  @override
+  Future<void> deleteAccount() =>
+      Future.error(StateError('Accounts unavailable'));
 }
 
 class SupabaseAccounts implements AccountGateway {
@@ -122,4 +132,19 @@ class SupabaseAccounts implements AccountGateway {
 
   @override
   Future<void> signOut() => client.auth.signOut();
+
+  /// FR-045: the `account` edge function deletes the profile, photo and
+  /// room memberships with the service role and then removes the auth
+  /// user. Source only — not deployed; see STATUS.md.
+  @override
+  Future<void> deleteAccount() async {
+    final response = await client.functions.invoke(
+      'account',
+      body: {'operation': 'deleteAccount'},
+    );
+    if (response.status != 200) {
+      throw StateError('Account deletion is unavailable right now.');
+    }
+    await client.auth.signOut();
+  }
 }

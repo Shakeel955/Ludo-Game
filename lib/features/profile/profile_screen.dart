@@ -10,8 +10,10 @@ import '../../app/ludo_app.dart'
         LudogameSectionTitle,
         LudogameSuccessBanner;
 import '../game_board/board_view.dart' show gold, navy;
+import '../../services/account_gateway.dart';
 import '../../services/profile_gateway.dart';
 import '../../services/profile_photo.dart';
+import 'privacy_screen.dart';
 
 typedef PhotoPicker = Future<Uint8List?> Function();
 
@@ -30,10 +32,17 @@ class ProfileScreen extends StatefulWidget {
     required this.profiles,
     this.pickPhoto = pickProfilePhoto,
     this.onSaved,
+    this.accounts,
+    this.onDeleted,
   });
   final ProfileGateway profiles;
   final PhotoPicker pickPhoto;
   final ValueChanged<PlayerProfile>? onSaved;
+
+  /// FR-045: account deletion needs the account gateway. When null, the
+  /// delete section is hidden (e.g. a guest profile preview).
+  final AccountGateway? accounts;
+  final VoidCallback? onDeleted;
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
@@ -136,6 +145,56 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (mounted) {
         setState(
           () => message = 'Could not save your profile. Your changes are still here; please retry.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// FR-045: two-step delete. The dialog lists exactly what is removed;
+  /// the second tap confirms. The live deletion runs in the `account`
+  /// edge function (source only until G-PRIVACY is signed and it is
+  /// deployed); a failure leaves the account untouched.
+  Future<void> _deleteAccount() async {
+    final accounts = widget.accounts;
+    if (accounts == null || busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete account & data?'),
+        content: const Text(
+          'This permanently deletes your account, your username and profile '
+          'photo, and your room memberships, and clears the saved match on '
+          'this phone. Match records and safety reports may be kept in '
+          'anonymized form while a case is open. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep My Account'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-delete-account'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete My Account'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      busy = true;
+      message = null;
+    });
+    try {
+      await accounts.deleteAccount();
+      widget.onDeleted?.call();
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => message =
+              'Account deletion is unavailable right now. Your account was not deleted; please try again later.',
         );
       }
     } finally {
@@ -287,6 +346,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           onPressed: busy ? null : save,
                           child: Text(busy ? 'Please wait…' : 'Save Changes'),
                         ),
+                        const SizedBox(height: 24),
+                        const LudogameSectionTitle(
+                          'Privacy & Data',
+                          icon: Icons.privacy_tip_outlined,
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute<void>(
+                              builder: (_) => const PrivacyScreen(),
+                            ),
+                          ),
+                          icon: const Icon(Icons.privacy_tip_outlined),
+                          label: const Text('Privacy Notice'),
+                        ),
+                        if (widget.accounts != null) ...[
+                          const SizedBox(height: 12),
+                          OutlinedButton.icon(
+                            key: const ValueKey('delete-account'),
+                            onPressed: busy ? null : _deleteAccount,
+                            icon: const Icon(Icons.delete_forever_outlined),
+                            label: const Text('Delete Account & Data'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFFB3261E),
+                              side: const BorderSide(
+                                color: Color(0xFFB3261E),
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

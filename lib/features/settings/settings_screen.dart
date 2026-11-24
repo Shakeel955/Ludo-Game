@@ -4,6 +4,7 @@ import '../../app/ludo_app.dart'
     show PageShell, LudogameErrorBanner, LudogameSectionTitle;
 import '../game_board/board_view.dart' show gold, navy;
 import '../../services/settings_store.dart';
+import '../profile/privacy_screen.dart';
 
 /// Persistent Settings screen (FR-043 / UI-14).
 ///
@@ -142,6 +143,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     padding: const EdgeInsets.only(top: 16),
                     child: LudogameErrorBanner(message!),
                   ),
+                const SizedBox(height: 24),
+                const LudogameSectionTitle(
+                  'Privacy & Data',
+                  icon: Icons.privacy_tip_outlined,
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute<void>(
+                      builder: (_) => const PrivacyScreen(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.privacy_tip_outlined),
+                  label: const Text('Privacy Notice'),
+                ),
               ],
             ),
           ),

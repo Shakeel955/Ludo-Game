@@ -49,6 +49,14 @@ class AccountsFixture implements AccountGateway {
     id = null;
     events.add(false);
   }
+
+  @override
+  Future<void> deleteAccount() async {
+    requests.add('delete-account');
+    if (fail) throw StateError('private-provider-detail');
+    id = null;
+    events.add(false);
+  }
 }
 
 void main() {

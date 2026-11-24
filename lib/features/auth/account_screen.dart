@@ -9,6 +9,7 @@ import '../../app/ludo_app.dart'
         LudogameSuccessBanner;
 import '../game_board/board_view.dart' show gold, ivory, navy;
 import '../../services/account_gateway.dart';
+import '../profile/privacy_screen.dart';
 
 enum AccountForm { signIn, register, reset, updatePassword }
 
@@ -32,6 +33,9 @@ class _AccountScreenState extends State<AccountScreen> {
   late AccountForm current = widget.initial;
   bool busy = false;
   bool showPassword = false;
+
+  /// FR-048: registration requires reading the privacy notice first.
+  bool privacyAccepted = false;
   String? message;
   @override
   void dispose() {
@@ -54,6 +58,12 @@ class _AccountScreenState extends State<AccountScreen> {
   };
   Future<void> submit() async {
     if (busy || !widget.accounts.configured || !form.currentState!.validate()) {
+      return;
+    }
+    if (current == AccountForm.register && !privacyAccepted) {
+      setState(
+        () => message = 'Please read the privacy notice and accept it first.',
+      );
       return;
     }
     setState(() {
@@ -176,6 +186,44 @@ class _AccountScreenState extends State<AccountScreen> {
               ),
             ],
             const SizedBox(height: 24),
+            if (current == AccountForm.register) ...[
+              Row(
+                children: [
+                  Checkbox(
+                    key: const ValueKey('account-privacy'),
+                    value: privacyAccepted,
+                    onChanged: busy
+                        ? null
+                        : (value) => setState(
+                            () => privacyAccepted = value ?? false,
+                          ),
+                  ),
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: busy
+                          ? null
+                          : () => setState(
+                              () => privacyAccepted = !privacyAccepted,
+                            ),
+                      child: const Text(
+                        'I have read the privacy notice.',
+                        style: TextStyle(fontSize: 15, color: navy),
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => const PrivacyScreen(),
+                      ),
+                    ),
+                    child: const Text('Privacy Notice'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+            ],
             if (message != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
