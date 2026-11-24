@@ -10,6 +10,7 @@ import '../../core/rules/rules_engine.dart';
 import '../../core/rules/ludo_ai.dart';
 import '../../services/room_gateway.dart';
 import '../../services/result_ads.dart';
+import '../../services/game_feedback.dart';
 import '../../services/match_communication.dart';
 import '../../services/social_session.dart';
 import 'match_chat_sheet.dart';
@@ -57,6 +58,7 @@ class GameScreen extends StatefulWidget {
     this.online,
     this.resultAds,
     this.social,
+    this.feedback,
   });
   final MatchState initial;
   final MatchState Function() newMatch;
@@ -68,6 +70,12 @@ class GameScreen extends StatefulWidget {
   final RoomSession? online;
   final ResultAds? resultAds;
   final SocialSession? social;
+
+  /// Settings-driven feedback (FR-043). When null the screen creates its
+  /// own [GameFeedback] and loads the saved settings, so the construction
+  /// sites in `ludo_app.dart` need no change. Tests inject a recording
+  /// instance instead.
+  final GameFeedback? feedback;
   @override
   State<GameScreen> createState() => _GameScreenState();
 }
@@ -104,6 +112,12 @@ class _GameScreenState extends State<GameScreen>
   bool _resultLeaving = false;
   SocialSession? _social;
   bool _chatOpen = false;
+
+  /// Settings-driven sound, vibration, motion and mic gating (FR-043).
+  /// Created here when the caller did not inject one; loaded once in
+  /// [initState] so the toggles take effect for this match.
+  late final GameFeedback _feedback;
+
   @override
   void initState() {
     super.initState();
@@ -115,6 +129,13 @@ class _GameScreenState extends State<GameScreen>
           ? SupabaseCommunication(gateway.client, widget.online!.snapshot.matchId!) : null);
       _social!.addListener(_socialChanged);
     }
+    if (widget.feedback != null) {
+      _feedback = widget.feedback!;
+    } else {
+      _feedback = GameFeedback();
+      _loadFeedback();
+    }
+    _social?.micAllowed = _feedback.microphoneAllowed;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _save();
@@ -123,8 +144,20 @@ class _GameScreenState extends State<GameScreen>
     });
   }
 
+  /// Loads the saved settings for a screen-owned [GameFeedback], then
+  /// applies the mic gate and the music gate. A load failure falls back
+  /// to the settings defaults inside [GameFeedback.load].
+  Future<void> _loadFeedback() async {
+    await _feedback.load();
+    if (!mounted) return;
+    _social?.micAllowed = _feedback.microphoneAllowed;
+    if (_feedback.musicOn) _feedback.startMusic();
+    setState(() {});
+  }
+
   @override
   void dispose() {
+    _feedback.stopMusic();
     _tumbleTimer?.cancel();
     _faceTimer?.cancel();
     _tumble.dispose();
@@ -279,6 +312,9 @@ class _GameScreenState extends State<GameScreen>
   }
 
   void _startTumble() {
+    // Reduced motion (FR-043): the roll is applied immediately and the
+    // die shows its face at once — no tumble, no cycling face.
+    if (_feedback.reduceMotion) return;
     _tumbleTimer?.cancel();
     _faceTimer?.cancel();
     setState(() {
@@ -417,11 +453,22 @@ class _GameScreenState extends State<GameScreen>
       builder: (_) => MatchChatSheet(social: _social!, room: widget.online!, actionId: _actionId));
     _chatOpen = false;
   }
-  Widget _localSocialControls() => Row(mainAxisSize: MainAxisSize.min,
+  Widget _localSocialControls() {
+    // FR-043: the microphone toggle gates transmitting. When it is off in
+    // Settings the mic button is disabled and says so; the speaker and
+    // chat controls are unaffected.
+    final micAllowed = _feedback.microphoneAllowed;
+    return Row(mainAxisSize: MainAxisSize.min,
     key: ValueKey('local-controls-${widget.online!.localColor.name}'), children: [
       SizedBox.square(dimension: 44, child: IconButton(
-        tooltip: _social!.micOn ? 'Mic On' : 'Mic Off',
-        onPressed: _social!.voiceBusy ? null : _social!.toggleMic,
+        tooltip: !micAllowed
+            ? 'Microphone is off in Settings'
+            : _social!.micOn
+            ? 'Mic On'
+            : 'Mic Off',
+        onPressed: !micAllowed || _social!.voiceBusy
+            ? null
+            : _social!.toggleMic,
         color: _social!.micOn ? gold : ivory, iconSize: 22,
         icon: Icon(_social!.micOn ? Icons.mic : Icons.mic_off))),
       SizedBox.square(dimension: 44, child: IconButton(
@@ -433,6 +480,7 @@ class _GameScreenState extends State<GameScreen>
         color: _social!.speakerOn ? gold : ivory, iconSize: 22,
         icon: Icon(_social!.speakerOn ? Icons.volume_up : Icons.volume_off))),
     ]);
+  }
 
   /// Tokens that can legally move with any pending number (FR-032/070).
   /// The board grows and glows exactly these tokens; tapping one moves it.
@@ -461,6 +509,10 @@ class _GameScreenState extends State<GameScreen>
     if (state.phase == TurnPhase.finished && next.phase != TurnPhase.finished) {
       _adMatchId = _actionId();
     }
+    // FR-043: every local, AI and online transition feeds back here —
+    // die rolls and token moves sound and vibrate per the Settings
+    // toggles, and nothing else in the screen plays feedback.
+    _feedback.onStateChanged(state, next);
     final seatChanged = next.activeSeat != state.activeSeat;
     setState(() {
       state = next;
@@ -475,7 +527,9 @@ class _GameScreenState extends State<GameScreen>
         selectedRoll = state.pending.single.id;
       }
     });
-    if (seatChanged) {
+    // Reduced motion (FR-043): no one-shot turn pulse on the new
+    // player's avatar; the gold glow and the turn text still name them.
+    if (seatChanged && !_feedback.reduceMotion) {
       _turnPulse.forward(from: 0);
     }
     _save();
@@ -638,6 +692,10 @@ class _GameScreenState extends State<GameScreen>
                                 key: const ValueKey('ludo-board'),
                                 state: state,
                                 legalTokens: legalTokens,
+                                // FR-043: reduced motion stops the
+                                // legal-token pop; the tokens still grow
+                                // and glow statically so they stay findable.
+                                reducedMotion: _feedback.reduceMotion,
                                 onTokenTap: (color, token) =>
                                     _moveToken(color, token, boardVersion),
                               ),

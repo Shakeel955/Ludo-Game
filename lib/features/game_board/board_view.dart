@@ -25,9 +25,15 @@ class BoardView extends StatefulWidget {
     required this.state,
     this.legalTokens = const {},
     this.onTokenTap,
+    this.reducedMotion = false,
   });
   final MatchState state;
   final Set<int> legalTokens;
+
+  /// FR-043: when true the legal-token pop animation is skipped. Legal
+  /// tokens still grow ~18% and glow statically, so they stay findable
+  /// without motion.
+  final bool reducedMotion;
 
   /// Called with the tapped token's owner and index. Only legal tokens
   /// report a tap; tapping any other token is a deliberate no-op.
@@ -50,7 +56,9 @@ class _BoardViewState extends State<BoardView>
   @override
   void initState() {
     super.initState();
-    if (widget.legalTokens.isNotEmpty) _pop.forward();
+    if (widget.legalTokens.isNotEmpty && !widget.reducedMotion) {
+      _pop.forward();
+    }
   }
 
   @override
@@ -58,7 +66,10 @@ class _BoardViewState extends State<BoardView>
     super.didUpdateWidget(oldWidget);
     game.state = widget.state;
     game.legalTokens = widget.legalTokens;
-    if (widget.legalTokens.isNotEmpty && oldWidget.legalTokens.isEmpty) {
+    if (widget.reducedMotion) {
+      _pop.value = 0;
+    } else if (widget.legalTokens.isNotEmpty &&
+        oldWidget.legalTokens.isEmpty) {
       _pop.forward(from: 0);
     }
   }
@@ -141,32 +152,40 @@ class _BoardViewState extends State<BoardView>
             : null,
         child: Center(
           child: placement.legal
-              ? AnimatedBuilder(
-                  animation: _pop,
-                  builder: (_, child) {
-                    final pop = 1 + .18 * math.sin(_pop.value * math.pi);
-                    return Transform.scale(scale: pop, child: child);
-                  },
-                  child: Container(
-                    key: ValueKey('legal-ring-${placement.id}'),
-                    width: placement.radius * 2 * 1.12,
-                    height: placement.radius * 2 * 1.12,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: gold, width: 2),
-                      boxShadow: [
-                        BoxShadow(
-                          color: gold.withValues(alpha: .45),
-                          blurRadius: 8,
-                          spreadRadius: 1,
-                        ),
-                      ],
-                    ),
-                  ),
-                )
+              ? _legalRing(placement)
               : const SizedBox.shrink(),
         ),
       ),
+    );
+  }
+
+  /// The gold ring + glow around a legal token. With reduced motion it is
+  /// drawn statically; otherwise it pops once via [_pop].
+  Widget _legalRing(BoardTokenPlacement placement) {
+    final ring = Container(
+      key: ValueKey('legal-ring-${placement.id}'),
+      width: placement.radius * 2 * 1.12,
+      height: placement.radius * 2 * 1.12,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: gold, width: 2),
+        boxShadow: [
+          BoxShadow(
+            color: gold.withValues(alpha: .45),
+            blurRadius: 8,
+            spreadRadius: 1,
+          ),
+        ],
+      ),
+    );
+    if (widget.reducedMotion) return ring;
+    return AnimatedBuilder(
+      animation: _pop,
+      builder: (_, child) {
+        final pop = 1 + .18 * math.sin(_pop.value * math.pi);
+        return Transform.scale(scale: pop, child: child);
+      },
+      child: ring,
     );
   }
 }

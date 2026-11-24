@@ -30,6 +30,13 @@ class SocialSession extends ChangeNotifier {
       chatBusy = false,
       _connected = false,
       _disposed = false;
+
+  /// Whether the microphone may be used at all (FR-043). Set from the
+  /// Settings microphone toggle by `GameScreen`; defaults to true so a
+  /// session created outside a game still behaves as before. When false,
+  /// [toggleMic] refuses without touching the voice transport, while the
+  /// speaker and chat keep working — the setting gates transmitting only.
+  bool micAllowed = true;
   String? notice;
   List<ChatMessage> messages = [];
   final Set<String> mutedIds = {};
@@ -56,6 +63,12 @@ class SocialSession extends ChangeNotifier {
   }
 
   Future<void> toggleMic() async {
+    if (!micAllowed) {
+      notice =
+          'Microphone is off in Settings. Turn it on in Settings to use voice.';
+      _notify();
+      return;
+    }
     if (voiceBusy) return;
     final generation = _generation;
     voiceBusy = true;
