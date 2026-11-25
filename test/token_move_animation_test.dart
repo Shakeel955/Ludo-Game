@@ -220,6 +220,9 @@ void main() {
     );
     await tap(tester, find.byKey(const ValueKey('roll-die')));
     await tap(tester, find.byKey(const ValueKey('roll-die')));
+    // Pending [6, 1]: the player picks the six first (no auto-spend),
+    // then taps the goti to bring it out.
+    await tap(tester, find.byKey(const ValueKey('number-0')));
     await tap(tester, find.byKey(const ValueKey('board-token-R1')));
     // The token is already out (progress 0) without waiting for the hop.
     final state = tester

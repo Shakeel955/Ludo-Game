@@ -675,27 +675,28 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
-  /// A tap on a board token (FR-032/070). The token moves with the selected
-  /// pending number when it can, otherwise with the first pending number it
-  /// can legally use; a token that cannot move with any pending number does
-  /// nothing — no error, no popup.
+  /// A tap on a board token (FR-032/070). The player chooses the order:
+  /// with more than one pending number waiting, a token only moves with
+  /// the number the player picked first (the pending-number chips) — a
+  /// tap never auto-spends the six (or any other number) for them. With
+  /// exactly one pending number there is nothing to choose, so that
+  /// number is already selected (see [_apply]) and a tap moves at once.
+  /// A token that cannot move with the chosen number does nothing — no
+  /// error, no popup.
   void _moveToken(PlayerColor color, int token, int version) {
     if (state.version != version ||
         state.phase != TurnPhase.movement ||
         color != state.movementOwner.color) {
       return;
     }
-    final rollId =
-        selectedRoll != null &&
-            LudoRules.legalTokens(state, selectedRoll!).contains(token)
-        ? selectedRoll!
-        : state.pending
-              .where(
-                (roll) =>
-                    LudoRules.legalTokens(state, roll.id).contains(token),
-              )
-              .map((roll) => roll.id)
-              .firstOrNull;
+    int? rollId;
+    if (selectedRoll != null &&
+        LudoRules.legalTokens(state, selectedRoll!).contains(token)) {
+      rollId = selectedRoll;
+    } else if (state.pending.length == 1 &&
+        LudoRules.legalTokens(state, state.pending.single.id).contains(token)) {
+      rollId = state.pending.single.id;
+    }
     if (rollId == null) return;
     _move(token, version, rollId: rollId);
   }
@@ -788,10 +789,17 @@ class _GameScreenState extends State<GameScreen>
         state.pending.length > 1;
   }
 
-  /// Tokens that can legally move with any pending number (FR-032/070).
-  /// The board grows and glows exactly these tokens; tapping one moves it.
+  /// Tokens that can legally move with the chosen pending number
+  /// (FR-032/070). The board grows and glows exactly these tokens; once
+  /// the player picks a number, only that number's tokens glow, so the
+  /// choice of "which number moves which goti first" is visible before
+  /// any tap. With no number picked yet, every token that could move
+  /// with some pending number glows.
   Set<int> get legalTokens {
     if (!_canMove || state.phase != TurnPhase.movement) return {};
+    if (selectedRoll != null) {
+      return LudoRules.legalTokens(state, selectedRoll!).toSet();
+    }
     return {
       for (final roll in state.pending)
         ...LudoRules.legalTokens(state, roll.id),
