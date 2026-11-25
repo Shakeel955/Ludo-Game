@@ -169,6 +169,58 @@ void main() {
       expect(s.events.where((e) => e.type == 'BATCH_CANCELLED').length, 1);
     },
   );
+  test(
+    'GR-04 two sixes keep the same turn rolling; only the third cancels',
+    () {
+      var s = LudoRules.start(startingSeat: 0);
+      s = roll(s, 6);
+      expect(s.phase, TurnPhase.rolling);
+      expect(s.active.color, PlayerColor.red);
+      expect(s.rollsRemaining, 1);
+      expect(s.sixStreak, 1);
+      // Owner bug report: "do bar 6 ay tou bari khtm" — two sixes must
+      // NOT end the turn. The same player keeps rolling.
+      s = roll(s, 6);
+      expect(s.phase, TurnPhase.rolling);
+      expect(s.active.color, PlayerColor.red);
+      expect(s.rollsRemaining, 1);
+      expect(s.sixStreak, 2);
+      expect(s.pending.map((r) => r.value), [6, 6]);
+      expect(s.events.where((e) => e.type == 'BATCH_CANCELLED'), isEmpty);
+      expect(s.events.where((e) => e.type == 'TURN_ENDED'), isEmpty);
+      // A non-six completes the batch: all three results stay pending
+      // for movement, still Red's turn.
+      s = roll(s, 3);
+      expect(s.phase, TurnPhase.movement);
+      expect(s.active.color, PlayerColor.red);
+      expect(s.pending.map((r) => r.value), [6, 6, 3]);
+    },
+  );
+  test(
+    'OD-12 bonus batch restarts the streak: 6,6 there does not cancel',
+    () {
+      // Red on 22 captures Yellow on outer 28 with a 6, earning a bonus.
+      var s = seed(red: [22, -1, -1, -1], yellow: [2, -1, -1, -1]);
+      s = roll(roll(s, 6), 1);
+      expect(s.phase, TurnPhase.movement);
+      s = move(s, 0, 0); // the 6: capture, bonus earned
+      expect(s.earnedBonuses, 1);
+      s = move(s, 1, 0); // the 1: batch spent, bonus batch begins
+      expect(s.phase, TurnPhase.bonuses);
+      expect(s.sixStreak, 0);
+      s = roll(s, 6);
+      expect(s.sixStreak, 1);
+      s = roll(s, 6);
+      // Still the same player's bonus batch — not cancelled, not passed.
+      expect(s.phase, TurnPhase.bonuses);
+      expect(s.active.color, PlayerColor.red);
+      expect(s.sixStreak, 2);
+      expect(s.events.where((e) => e.type == 'BATCH_CANCELLED'), isEmpty);
+      s = roll(s, 2);
+      expect(s.phase, TurnPhase.movement);
+      expect(s.pending.map((r) => r.value), [6, 6, 2]);
+    },
+  );
   test('R-01 non-six resets streak inside a multiple-entitlement batch', () {
     var s = seed().copyWith(phase: TurnPhase.bonuses, rollsRemaining: 2);
     for (final n in [6, 6, 2, 6, 6, 1]) {
