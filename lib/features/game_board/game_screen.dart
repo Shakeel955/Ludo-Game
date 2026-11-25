@@ -43,11 +43,21 @@ class _DiePips extends CustomPainter {
       if (value >= 4) ...[const Offset(.78, .22), const Offset(.22, .78)],
       if (value == 6) ...[const Offset(.22, .5), const Offset(.78, .5)],
     ];
+    final radius = size.width * .125;
     for (final point in points) {
+      final center = Offset(point.dx * size.width, point.dy * size.height);
+      // Soft drop shadow under each pip, so the face reads as a real die.
       canvas.drawCircle(
-        Offset(point.dx * size.width, point.dy * size.height),
-        size.width * .12,
-        Paint()..color = navy,
+        center + const Offset(0, 1.2),
+        radius,
+        Paint()..color = const Color(0x33040C1C),
+      );
+      canvas.drawCircle(center, radius, Paint()..color = navy);
+      // Tiny specular highlight, top-left of each pip.
+      canvas.drawCircle(
+        center + Offset(-radius * .35, -radius * .35),
+        radius * .32,
+        Paint()..color = const Color(0x66FFFFFF),
       );
     }
   }
@@ -1197,11 +1207,14 @@ class _GameScreenState extends State<GameScreen>
         key: const ValueKey('roll-die'),
         style: FilledButton.styleFrom(
           padding: EdgeInsets.zero,
-          backgroundColor: const Color(0xFFFFFEF9),
+          // Transparent face: the premium ivory gradient is painted by the
+          // container behind the button (see below), so the die reads as a
+          // glossy physical die instead of a flat chip.
+          backgroundColor: Colors.transparent,
           foregroundColor: navy,
-          disabledBackgroundColor: const Color(0xFFFFFEF9),
+          disabledBackgroundColor: Colors.transparent,
           disabledForegroundColor: navy,
-          elevation: 6,
+          elevation: 0,
           shadowColor: const Color(0x99040C1C),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -1244,7 +1257,12 @@ class _GameScreenState extends State<GameScreen>
             builder: (_, child) {
               final t = _tumble.value;
               return Transform.translate(
-                offset: Offset(sin(t * pi * 4) * 3 * (1 - t), 0),
+                // Shake sideways while bouncing up and down, both fading
+                // out as the die settles.
+                offset: Offset(
+                  sin(t * pi * 4) * 3 * (1 - t),
+                  -sin(t * pi * 2).abs() * 4 * (1 - t),
+                ),
                 child: Transform.rotate(
                   angle: sin(t * pi * 2) * .45 * (1 - t),
                   child: Transform.scale(
@@ -1257,7 +1275,24 @@ class _GameScreenState extends State<GameScreen>
             child: Container(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(14),
+                // Latest premium face: glossy ivory gradient, brightest at
+                // the top-left like light falling on a real die.
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFFFFFFFF),
+                    Color(0xFFFFFEF9),
+                    Color(0xFFF3E7C8),
+                  ],
+                  stops: [0, .55, 1],
+                ),
                 boxShadow: [
+                  const BoxShadow(
+                    color: Color(0x66040C1C),
+                    offset: Offset(0, 3),
+                    blurRadius: 6,
+                  ),
                   if (active)
                     BoxShadow(
                       color: gold.withValues(
