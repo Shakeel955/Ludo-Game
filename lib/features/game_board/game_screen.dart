@@ -582,6 +582,23 @@ class _GameScreenState extends State<GameScreen>
     });
   }
 
+  /// Stops the die tumble at once: face cycling ends, the wobble/shake
+  /// controllers reset, and the die shows its settled face (or the idle
+  /// icon when the new turn has not rolled yet). Called when the turn
+  /// passes, so a roll never appears to continue on the next player's die.
+  void _stopTumble() {
+    _tumbleTimer?.cancel();
+    _tumbleTimer = null;
+    _faceTimer?.cancel();
+    _faceTimer = null;
+    _tumble.stop();
+    _tumble.reset();
+    _settle.stop();
+    _settle.reset();
+    _rolling = false;
+    _dieFace = null;
+  }
+
   /// Small state label under the active player's die: whose die it is and
   /// what it is doing right now. Null when the player is not active (their
   /// die is not shown at all — FR-033, one die beside the current player).
@@ -817,6 +834,14 @@ class _GameScreenState extends State<GameScreen>
     // toggles, and nothing else in the screen plays feedback.
     _feedback.onStateChanged(state, next);
     final seatChanged = next.activeSeat != state.activeSeat;
+    if (seatChanged) {
+      // The die belongs to the player who rolled it (FR-033). If that roll
+      // ended the turn at once — no legal move, three sixes, or the last
+      // token finishing — the tumble must stop here, never continue on
+      // the next player's die at the opposite side of the board.
+      _stopTumble();
+      _aiReadUntil = null;
+    }
     setState(() {
       state = next;
       _moveAnimation = move;
