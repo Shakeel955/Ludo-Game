@@ -26,9 +26,21 @@ void main() {
       tester,
       MainApp(nextInt: (_) => 0, rollDice: () => 6),
     );
-    expect(find.byType(LudogameCard), findsWidgets);
+    // No instruction text box during a plain roll (owner request): the
+    // controls card stays hidden until it has something to show.
+    expect(find.byType(LudogameCard), findsNothing);
+    expect(
+      find.text('Tap your die to roll. Finish all rolls before moving.'),
+      findsNothing,
+    );
     expect(find.byKey(const ValueKey('roll-die')), findsOneWidget);
     expect(find.byKey(const ValueKey('ludo-board')), findsOneWidget);
+    // Two sixes leave two pending numbers: the card appears with the
+    // pending-number chips, still fitting 320dp at 2.0x text scale.
+    await tap(tester, find.byKey(const ValueKey('roll-die')));
+    await tap(tester, find.byKey(const ValueKey('roll-die')));
+    expect(find.byType(LudogameCard), findsWidgets);
+    expect(find.byKey(const ValueKey('number-0')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

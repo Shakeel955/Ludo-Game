@@ -754,6 +754,23 @@ class _GameScreenState extends State<GameScreen>
     ]);
   }
 
+  /// Whether the controls card below the board has anything visible to
+  /// show. During a plain roll there is nothing — the die label and the
+  /// board carry the turn — so no empty card is rendered.
+  bool get _controlsHasContent {
+    if (state.phase == TurnPhase.turnComplete) return true;
+    final inMovement = state.phase == TurnPhase.movement;
+    return _aiNoMove ||
+        widget.online?.reconnecting == true ||
+        widget.online?.error != null ||
+        _social?.notice != null ||
+        state.movementOwner.color != state.active.color ||
+        (inMovement &&
+            (state.message.startsWith('Capture!') ||
+                state.message.startsWith('Token finished'))) ||
+        state.pending.length > 1;
+  }
+
   /// Tokens that can legally move with any pending number (FR-032/070).
   /// The board grows and glows exactly these tokens; tapping one moves it.
   Set<int> get legalTokens {
@@ -1005,11 +1022,16 @@ class _GameScreenState extends State<GameScreen>
                             PlayerColor.blue,
                             PlayerColor.yellow,
                           ], showRollHint: constraints.maxHeight < 600),
-                          const SizedBox(height: 12),
-                          LudogameCard(
-                            padding: const EdgeInsets.all(16),
-                            child: _controls(),
-                          ),
+                          // The controls card only appears when it has
+                          // something to show (handoff, banners, pills or
+                          // pending-number chips) — no empty text box.
+                          if (_controlsHasContent) ...[
+                            const SizedBox(height: 12),
+                            LudogameCard(
+                              padding: const EdgeInsets.all(16),
+                              child: _controls(),
+                            ),
+                          ],
                         ],
                       ),
                     );
@@ -1689,22 +1711,19 @@ class _GameScreenState extends State<GameScreen>
           LudogameInfoBanner(_social!.notice!),
           const SizedBox(height: 8),
         ],
+        // No visible instruction text box (owner request): the turn state
+        // is announced to assistive tech only, via this live-region label.
+        // Sighted players read the turn from the die label, the glowing
+        // legal tokens and the pending-number chips below.
         Semantics(
           liveRegion: true,
-          child: Text(
-            state.canRoll
-                ? '${state.active.name} • ${state.phase == TurnPhase.bonuses ? 'Bonus rolls' : 'Roll first'}'
-                : inMovement && state.pending.length == 1
-                ? '${state.movementOwner.name} • Rolled ${state.pending.single.value} — tap a glowing token'
-                : '${state.movementOwner.name} • Choose a number, then tap a glowing token',
-            style: const TextStyle(
-              color: navy,
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
+          label: state.canRoll
+              ? '${state.active.name} • ${state.phase == TurnPhase.bonuses ? 'Bonus rolls' : 'Roll first'}'
+              : inMovement && state.pending.length == 1
+              ? '${state.movementOwner.name} • Rolled ${state.pending.single.value} — tap a glowing token'
+              : '${state.movementOwner.name} • Choose a number, then tap a glowing token',
+          child: const SizedBox.shrink(),
         ),
-        const SizedBox(height: 6),
         if (state.movementOwner.color != state.active.color)
           Text(
             '${state.active.name} rolls • ${state.movementOwner.name} chooses their tokens.',
@@ -1754,18 +1773,6 @@ class _GameScreenState extends State<GameScreen>
               ],
             ),
           ),
-        Text(
-          state.canRoll
-              ? _aiThinking && state.active.seatType == SeatType.ai
-                    ? '${state.active.name} AI is thinking…'
-                    : state.active.seatType == SeatType.ai
-                    ? 'Computer is rolling.'
-                    : 'Tap your die to roll. Finish all rolls before moving.'
-              : inMovement
-              ? 'Tap a glowing token on the board to move it.'
-              : state.message,
-          style: const TextStyle(color: navy, fontSize: 13, height: 1.35),
-        ),
         if (state.pending.length > 1) ...[
           const SizedBox(height: 10),
           Wrap(
