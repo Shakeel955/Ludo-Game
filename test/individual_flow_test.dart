@@ -47,6 +47,8 @@ void main() {
           // A 1 cannot leave the yard: the roll passes the turn, and the
           // next seat's die is the only control needed from here.
           await tap(tester, find.byKey(const ValueKey('roll-die')));
+          // Pump through the held instant pass (tumble + hold).
+          await tester.pump(const Duration(milliseconds: 1600));
           expect(stateOf(tester).activeSeat, (seat + 1) % count);
         }
         expect(stateOf(tester).activeSeat, 0);

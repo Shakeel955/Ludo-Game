@@ -108,6 +108,7 @@ void main() {
             aiReadDelay: const Duration(milliseconds: 1),
             aiNoMoveDelay: const Duration(milliseconds: 1),
             tumbleDuration: const Duration(milliseconds: 1),
+            passHoldDelay: const Duration(milliseconds: 1),
             aiNextInt: (_) => 0,
             rollDice: () {
               rolls++;

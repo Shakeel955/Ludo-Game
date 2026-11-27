@@ -120,6 +120,8 @@ void main() {
     for (var i = 0; i < 3; i++) {
       await tap(tester, find.byKey(const ValueKey('roll-die')));
     }
+    // Pump through the held instant pass (tumble + hold on the die).
+    await tester.pump(const Duration(milliseconds: 1600));
     expect(stateOf(tester).players[0].progress, [-1, -1, -1, -1]);
     expect(stateOf(tester).pending, isEmpty);
     expect(find.text('Pass to Yellow'), findsOneWidget);
@@ -146,9 +148,10 @@ void main() {
       die();
       await tester.pump();
       expect(rolls, 1);
-      // Red rolled a 1, which cannot leave the yard, so the turn passes.
+      // Red rolled a 1, which cannot leave the yard, so the turn passes —
+      // held on Red's die first (tumble + hold), then applied.
+      await tester.pump(const Duration(milliseconds: 1600));
       expect(stateOf(tester).active.name, 'Yellow');
-      await tester.pump(const Duration(milliseconds: 400));
       expect(stateOf(tester).phase, TurnPhase.turnComplete);
       expect(find.text('Pass to Yellow'), findsOneWidget);
       expect(find.text('Ready to roll'), findsNothing);
@@ -156,6 +159,7 @@ void main() {
       // One tap on the die accepts the handoff and rolls for Yellow.
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       expect(rolls, 2);
+      await tester.pump(const Duration(milliseconds: 1600));
       expect(stateOf(tester).active.name, 'Red');
       expect(stateOf(tester).phase, TurnPhase.turnComplete);
       expect(find.text('Pass to Red'), findsOneWidget);

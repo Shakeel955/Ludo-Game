@@ -54,6 +54,8 @@ void main() {
     for (var i = 0; i < 3; i++) {
       await tap(tester, find.byKey(const ValueKey('roll-die')));
     }
+    // Pump through the held instant pass (tumble + hold on the die).
+    await tester.pump(const Duration(milliseconds: 1600));
     expect(stateOf(tester).phase, TurnPhase.turnComplete);
     expect(find.text('Pass to Yellow'), findsOneWidget);
     final avatar = tester.getSize(
