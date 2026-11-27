@@ -184,12 +184,34 @@ class _BoardViewState extends State<BoardView> with TickerProviderStateMixin {
     final baseRadius = placement.radius /
         (placement.legal ? BoardArtPainter.legalScale : 1);
     final hit = (baseRadius * 2 * 1.9).clamp(28.0, 44.0);
+    // SRS §9.1: every game piece is an individually labelled interactive
+    // node — colour + token number + place + legal/illegal state.
+    final progress = widget.state.players
+        .firstWhere((p) => p.color == placement.color)
+        .progress[placement.token];
+    final place = switch (progress) {
+      -1 => 'in yard',
+      56 => 'finished',
+      >= 51 => 'in home lane',
+      _ => 'on track',
+    };
+    final colorName =
+        '${placement.color.name[0].toUpperCase()}${placement.color.name.substring(1)}';
     return Positioned(
       left: placement.center.dx - hit / 2,
       top: placement.center.dy - hit / 2,
       width: hit,
       height: hit,
-      child: GestureDetector(
+      child: Semantics(
+        button: true,
+        enabled: placement.legal,
+        label:
+            '$colorName token ${placement.token + 1}, $place, '
+            '${placement.legal ? 'legal to move' : 'not movable'}',
+        onTap: placement.legal
+            ? () => widget.onTokenTap!(placement.color, placement.token)
+            : null,
+        child: GestureDetector(
         key: ValueKey('board-token-${placement.id}'),
         behavior: HitTestBehavior.opaque,
         onTap: placement.legal
@@ -199,6 +221,7 @@ class _BoardViewState extends State<BoardView> with TickerProviderStateMixin {
           child: placement.legal
               ? _legalRing(placement)
               : const SizedBox.shrink(),
+        ),
         ),
       ),
     );

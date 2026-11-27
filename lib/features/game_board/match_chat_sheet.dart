@@ -137,19 +137,10 @@ class _MatchChatSheetState extends State<MatchChatSheet> {
         16,
         MediaQuery.viewInsetsOf(context).bottom + 16,
       ),
-      child: SizedBox(
-        height: MediaQuery.sizeOf(context).height * .55,
-        child: Column(
+      // Right-side drawer content (FR-066/UI-11): fills the drawer
+      // height; the X Close below returns the unoccluded board.
+      child: Column(
           children: [
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: const Color(0xFFC9C2B4),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
@@ -336,7 +327,6 @@ class _MatchChatSheetState extends State<MatchChatSheet> {
               ],
             ),
           ],
-        ),
       ),
     ),
   );

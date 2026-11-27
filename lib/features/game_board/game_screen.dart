@@ -43,7 +43,7 @@ class _DiePips extends CustomPainter {
       if (value >= 4) ...[const Offset(.78, .22), const Offset(.22, .78)],
       if (value == 6) ...[const Offset(.22, .5), const Offset(.78, .5)],
     ];
-    final radius = size.width * .125;
+    final radius = size.width * .135;
     for (final point in points) {
       final center = Offset(point.dx * size.width, point.dy * size.height);
       // Soft drop shadow under each pip, so the face reads as a real die.
@@ -83,6 +83,16 @@ class GameScreen extends StatefulWidget {
   /// bounce, then a landing pop on the final face.
   static const tumbleDurationDefault = Duration(milliseconds: 650);
 
+  /// Extra hold AFTER the tumble settles when a roll passes the turn at
+  /// once (no legal move, three sixes): the settled face stays readable
+  /// on the ROLLER'S die for this long before the pass is applied, so
+  /// the die never appears to jump to the opposite side mid-roll.
+  static const passHoldDelayDefault = Duration(milliseconds: 800);
+
+  /// Total hold for an instant pass under reduced motion (no tumble):
+  /// the final face is shown at once and held this long.
+  static const reducedPassHoldDefault = Duration(milliseconds: 600);
+
   const GameScreen({
     super.key,
     required this.initial,
@@ -93,6 +103,7 @@ class GameScreen extends StatefulWidget {
     this.aiReadDelay,
     this.aiNoMoveDelay,
     this.tumbleDuration,
+    this.passHoldDelay,
     this.aiNextInt,
     this.onStateChanged,
     this.onLeave,
@@ -112,6 +123,7 @@ class GameScreen extends StatefulWidget {
   final Duration? aiReadDelay;
   final Duration? aiNoMoveDelay;
   final Duration? tumbleDuration;
+  final Duration? passHoldDelay;
   final int Function(int)? aiNextInt;
   final Future<void> Function(MatchState)? onStateChanged;
   final Future<void> Function()? onLeave;
@@ -132,10 +144,25 @@ class _GameScreenState extends State<GameScreen>
     with WidgetsBindingObserver, TickerProviderStateMixin {
   late MatchState state = widget.initial;
   int? selectedRoll;
-  final _dieAnchor = GlobalKey();
-  final _scrollViewport = GlobalKey();
   final _aiRandom = Random.secure();
   Timer? _aiTimer;
+
+  /// Held instant pass: when a local roll would pass the turn at once
+  /// (no legal move with every goti in the yard, three sixes, or a roll
+  /// with no movable goti), the already-computed next state waits here
+  /// while the tumble settles and the result is held readable on the
+  /// roller's die. Only then is it applied. This is presentation only —
+  /// [LudoRules] semantics are unchanged. Online matches are excluded:
+  /// the server state is authoritative and is never delayed locally.
+  MatchState? _heldNext;
+  Timer? _heldTimer;
+  int _heldRollValue = 0;
+
+  /// Finisher die hold: when a move finishes a player's last goti and
+  /// the turn passes, the die stays beside the finisher until the goti
+  /// hop home completes, instead of teleporting mid-hop.
+  PlayerColor? _dieHoldColor;
+  Timer? _dieHoldTimer;
 
   /// AI pacing (readable turns, not instant ones). [_aiThinking] shows the
   /// pulsing gold ring + "AI is thinking…" label while the AI pauses
@@ -159,14 +186,16 @@ class _GameScreenState extends State<GameScreen>
       widget.aiNoMoveDelay ?? GameScreen.aiNoMoveDelayDefault;
   Duration get _tumbleDuration =>
       widget.tumbleDuration ?? GameScreen.tumbleDurationDefault;
+  Duration get _passHoldDelay =>
+      widget.passHoldDelay ?? GameScreen.passHoldDelayDefault;
 
   /// Die tumble (~650ms): the face cycles while the die wobbles, shakes
   /// and bounces, then settles on the rolled value with a landing pop.
-  /// The roll itself is applied immediately on tap, so the tumble never
-  /// delays the game or a test — except that the AI turn waits for it
-  /// (see [_scheduleAi]). [_rolling] is the visual tumble only; the
-  /// double-tap guard is the short [_rollGuard] below, so a legit second
-  /// (bonus) roll a moment later is not swallowed by the long tumble.
+  /// A roll that keeps the turn is applied at once; a roll that would
+  /// pass the turn at once is held (see [_heldNext]) so the result
+  /// settles on the roller's die first. [_rolling] is the visual tumble
+  /// only; the double-tap guard is the short [_rollGuard] below, so a
+  /// legit second (bonus) roll a moment later is not swallowed.
   late final AnimationController _tumble = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 650),
@@ -270,6 +299,8 @@ class _GameScreenState extends State<GameScreen>
     widget.online?.dispose();
     _aiTimer?.cancel();
     _aiNoMoveTimer?.cancel();
+    _heldTimer?.cancel();
+    _dieHoldTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -309,6 +340,8 @@ class _GameScreenState extends State<GameScreen>
     if (widget.online != null ||
         _suspended ||
         _aiTimer != null ||
+        _heldNext != null ||
+        _dieHoldColor != null ||
         state.active.seatType != SeatType.ai ||
         state.phase == TurnPhase.finished) {
       return;
@@ -437,18 +470,83 @@ class _GameScreenState extends State<GameScreen>
   }
 
   /// The AI roll: same tumble as a human roll, same rolled value, never
-  /// biased. The roll is applied at once; the tumble + reading pause are
-  /// enforced by [_scheduleAi] before the AI moves.
+  /// biased. A roll that keeps the turn is applied at once (the tumble +
+  /// reading pause are enforced by [_scheduleAi] before the AI moves);
+  /// a roll that passes at once is held on the AI's die (see
+  /// [_applyRollResult]).
   void _rollAi(int version) {
     if (state.version != version || !state.canRoll) return;
     final value = widget.rollDice();
     _startTumble();
-    if (_feedback.reduceMotion) {
-      // No tumble under reduced motion (FR-043) — still keep the reading
-      // pause so the result is not instantly followed by a move.
-      _aiReadUntil = DateTime.now().add(_aiReadDelay);
+    _applyRollResult(
+      LudoRules.roll(state, value, actor: state.active.color),
+      value,
+      isAi: true,
+    );
+  }
+
+  /// Applies a just-rolled local result. If the roll keeps the turn
+  /// (extra roll after a six, or a movement phase), it applies at once
+  /// and the die stays beside the roller. If the roll passes the turn
+  /// at once — no legal move, three sixes, no movable goti — the next
+  /// state is HELD: the roller stays the displayed active player, the
+  /// tumble settles on their die, the settled face + "No move" banner
+  /// are held readable ([_passHoldDelay] after the tumble, or
+  /// [GameScreen.reducedPassHoldDefault] under reduced motion), and
+  /// only then is the pass applied. The die therefore never jumps to
+  /// the opposite side mid-roll. Online rolls never come here (the
+  /// server is authoritative and its state is never delayed).
+  void _applyRollResult(MatchState next, int value, {bool isAi = false}) {
+    final passesAtOnce =
+        widget.online == null &&
+        next.activeSeat != state.activeSeat &&
+        next.phase != TurnPhase.movement;
+    if (!passesAtOnce) {
+      if (isAi && _feedback.reduceMotion) {
+        // No tumble under reduced motion (FR-043) — still keep the
+        // reading pause so the result is not instantly followed by a
+        // move.
+        _aiReadUntil = DateTime.now().add(_aiReadDelay);
+      }
+      _apply(next);
+      return;
     }
-    _apply(LudoRules.roll(state, value, actor: state.active.color));
+    setState(() {
+      _heldNext = next;
+      _heldRollValue = value;
+    });
+    final hold = _feedback.reduceMotion
+        ? GameScreen.reducedPassHoldDefault
+        : _tumbleDuration + _passHoldDelay;
+    _heldTimer?.cancel();
+    _heldTimer = Timer(hold, _applyHeldPass);
+  }
+
+  /// Applies the held instant pass once its hold has elapsed. Guards
+  /// against disposal and against a stale held state (a newer state
+  /// already applied supersedes it — see [_apply]).
+  void _applyHeldPass() {
+    _heldTimer = null;
+    final held = _heldNext;
+    if (held == null) return;
+    _heldNext = null;
+    _heldRollValue = 0;
+    if (!mounted) return;
+    if (held.version <= state.version) return;
+    _apply(held);
+  }
+
+  /// Drops any held pass / finisher die hold. Called whenever a newer
+  /// state is applied directly (server update, move, new match), so a
+  /// stale hold can never resurrect an old turn.
+  void _cancelHolds() {
+    _heldTimer?.cancel();
+    _heldTimer = null;
+    _heldNext = null;
+    _heldRollValue = 0;
+    _dieHoldTimer?.cancel();
+    _dieHoldTimer = null;
+    _dieHoldColor = null;
   }
 
   /// Shows "X has no move — turn passes" for [_aiNoMoveDelay], then hides
@@ -464,41 +562,21 @@ class _GameScreenState extends State<GameScreen>
     });
   }
 
-  void _revealRollControl() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          (!state.canRoll && state.phase != TurnPhase.turnComplete)) {
-        return;
-      }
-      final dieContext = _dieAnchor.currentContext;
-      final die = dieContext?.findRenderObject();
-      final viewport = _scrollViewport.currentContext?.findRenderObject();
-      if (dieContext == null || die is! RenderBox || viewport is! RenderBox) {
-        return;
-      }
-      final visible = (viewport.localToGlobal(Offset.zero) & viewport.size)
-          .deflate(8);
-      final dieRect = die.localToGlobal(Offset.zero) & die.size;
-      if (visible.contains(dieRect.topLeft) &&
-          visible.contains(dieRect.bottomRight)) {
-        return;
-      }
-      Scrollable.ensureVisible(
-        dieContext,
-        alignment: .5,
-        // Reposition between actions; never move the die during a tap.
-        duration: Duration.zero,
-      );
-    });
-  }
-
-  /// A human tapping the die: the roll is consumed and applied at once, and
-  /// the die tumbles visually for ~650ms (face cycles, wobbles, shakes,
-  /// bounces, then a landing pop on the final face). The short
-  /// [_rollGuard] — not the tumble — stops a queued double-tap consuming
-  /// two rolls, so a legit second (bonus) roll a moment later still works.
+  /// A human tapping the die: the die tumbles visually for ~650ms (face
+  /// cycles, wobbles, shakes, bounces, then a landing pop on the final
+  /// face). A roll that keeps the turn applies at once; a roll that
+  /// passes at once is held on this die first (see [_applyRollResult]).
+  /// The short [_rollGuard] — not the tumble — stops a queued
+  /// double-tap consuming two rolls, so a legit second (bonus) roll a
+  /// moment later still works.
   void _rollHuman(int version) {
-    if (_rollGuard || state.version != version || !state.canRoll) return;
+    if (_rollGuard ||
+        _heldNext != null ||
+        _dieHoldColor != null ||
+        state.version != version ||
+        !state.canRoll) {
+      return;
+    }
     if (widget.online != null) {
       if (_canRoll) widget.online!.send('roll', actionId: _actionId());
       return;
@@ -506,7 +584,10 @@ class _GameScreenState extends State<GameScreen>
     final value = widget.rollDice();
     _armRollGuard();
     _startTumble();
-    _apply(LudoRules.roll(state, value, actor: state.active.color));
+    _applyRollResult(
+      LudoRules.roll(state, value, actor: state.active.color),
+      value,
+    );
   }
 
   void _armRollGuard() {
@@ -523,6 +604,8 @@ class _GameScreenState extends State<GameScreen>
   /// seats are never accepted by tap — the AI timer handles them.
   void _acceptAndRollHuman(int version) {
     if (_rollGuard ||
+        _heldNext != null ||
+        _dieHoldColor != null ||
         state.version != version ||
         state.phase != TurnPhase.turnComplete) {
       return;
@@ -543,7 +626,10 @@ class _GameScreenState extends State<GameScreen>
     _armRollGuard();
     _startTumble();
     final readied = LudoRules.ready(state, actor: state.active.color);
-    _apply(LudoRules.roll(readied, value, actor: state.active.color));
+    _applyRollResult(
+      LudoRules.roll(readied, value, actor: state.active.color),
+      value,
+    );
   }
 
   /// Starts the die tumble for a human or an AI roll: the face cycles
@@ -613,6 +699,12 @@ class _GameScreenState extends State<GameScreen>
           ? '${player.name} AI rolling…'
           : 'Rolling…';
     }
+    if (_heldNext != null) {
+      return _heldNext!.message.contains('Three sixes')
+          ? 'Three sixes — turn passes'
+          : 'Rolled $_heldRollValue — No move';
+    }
+    if (_dieHoldColor == player.color) return 'Finished!';
     if (_aiThinking && player.seatType == SeatType.ai) {
       return '${player.name} AI is thinking…';
     }
@@ -631,6 +723,7 @@ class _GameScreenState extends State<GameScreen>
   /// whose turn it is not. In a handoff the die is the accept-and-roll
   /// control; while rolling it is the roll control.
   VoidCallback? _dieAction(PlayerState player, int actionVersion) {
+    if (_heldNext != null || _dieHoldColor != null) return null;
     if (player.seatType != SeatType.human ||
         state.active.color != player.color ||
         !_onlineAvailable) {
@@ -648,6 +741,7 @@ class _GameScreenState extends State<GameScreen>
   }
 
   void _move(int token, int version, {int? rollId}) {
+    if (_heldNext != null || _dieHoldColor != null) return;
     final effectiveRoll = rollId ?? selectedRoll;
     if (state.version != version ||
         effectiveRoll == null ||
@@ -735,12 +829,41 @@ class _GameScreenState extends State<GameScreen>
     }
   }
   void _socialChanged() { if (mounted) { setState(() {}); } }
+  /// FR-066/UI-11: Chat opens a right-side slide-in drawer (not a bottom
+  /// sheet). The barrier blocks board taps underneath; X Close (in the
+  /// drawer) returns the unoccluded board with the draft intact.
   Future<void> _openChat() async {
     if (_chatOpen || _social == null || state.phase == TurnPhase.finished) return;
     _chatOpen = true;
-    await showModalBottomSheet<void>(context: context, isScrollControlled: true,
-      showDragHandle: true, backgroundColor: ivory,
-      builder: (_) => MatchChatSheet(social: _social!, room: widget.online!, actionId: _actionId));
+    await showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Close Match Chat',
+      barrierColor: Colors.black54,
+      transitionDuration: const Duration(milliseconds: 250),
+      pageBuilder: (dialogContext, _, _) => Align(
+        alignment: Alignment.centerRight,
+        child: FractionallySizedBox(
+          widthFactor: .85,
+          child: Material(
+            color: ivory,
+            elevation: 8,
+            child: MatchChatSheet(
+              social: _social!,
+              room: widget.online!,
+              actionId: _actionId,
+            ),
+          ),
+        ),
+      ),
+      transitionBuilder: (_, animation, _, child) => SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(1, 0),
+          end: Offset.zero,
+        ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOut)),
+        child: child,
+      ),
+    );
     _chatOpen = false;
   }
   Widget _localSocialControls() {
@@ -820,6 +943,10 @@ class _GameScreenState extends State<GameScreen>
   }
 
   void _apply(MatchState next) {
+    // A directly-applied state (server update, move, new match, or the
+    // held pass itself — which clears the hold before calling here)
+    // supersedes any pending hold.
+    _cancelHolds();
     if (state.phase == TurnPhase.finished && next.phase != TurnPhase.finished) {
       _adMatchId = _actionId();
     }
@@ -843,13 +970,26 @@ class _GameScreenState extends State<GameScreen>
     _feedback.onStateChanged(state, next);
     final seatChanged = next.activeSeat != state.activeSeat;
     if (seatChanged) {
-      // The die belongs to the player who rolled it (FR-033). If that roll
-      // ended the turn at once — no legal move, three sixes, or the last
-      // token finishing — the tumble must stop here, never continue on
-      // the next player's die at the opposite side of the board.
+      // The die belongs to the player who rolled it (FR-033). Instant
+      // roll passes are held on the roller's die before they reach here
+      // (see [_applyRollResult]), so by now the tumble has settled; stop
+      // it defensively so it can never continue on the next player's die.
       _stopTumble();
       _aiReadUntil = null;
     }
+    // Last-goti-home rank finish: the move itself applies at once (the
+    // goti hops home), but the die stays beside the finisher until the
+    // hop completes instead of teleporting mid-hop.
+    final finisherHold =
+        widget.online == null &&
+        seatChanged &&
+        next.ranks.length > state.ranks.length;
+    final finisherColor = finisherHold ? state.movementOwner.color : null;
+    final finisherHoldDuration = finisherHold
+        ? (_feedback.reduceMotion
+              ? GameScreen.reducedPassHoldDefault
+              : (move?.duration ?? const Duration(milliseconds: 400)))
+        : null;
     setState(() {
       state = next;
       _moveAnimation = move;
@@ -864,6 +1004,13 @@ class _GameScreenState extends State<GameScreen>
         selectedRoll = state.pending.single.id;
       }
     });
+    if (finisherColor != null && finisherHoldDuration != null) {
+      setState(() => _dieHoldColor = finisherColor);
+      _dieHoldTimer = Timer(finisherHoldDuration, () {
+        _dieHoldTimer = null;
+        if (mounted) setState(() => _dieHoldColor = null);
+      });
+    }
     // Reduced motion (FR-043): no one-shot turn pulse on the new
     // player's avatar; the gold glow and the turn text still name them.
     if (seatChanged && !_feedback.reduceMotion) {
@@ -977,96 +1124,179 @@ class _GameScreenState extends State<GameScreen>
                 key: const ValueKey('gameplay-capture'),
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    if (state.canRoll ||
-                        state.phase == TurnPhase.turnComplete) {
-                      _revealRollControl();
-                    }
-                    final width = constraints.maxWidth - 32;
-                    // The board version is captured at build time so a
-                    // queued double-tap on a token cannot spend two rolls.
+                    // NO SCROLLING in gameplay (owner requirement): the
+                    // whole match fits one screen. The board takes the
+                    // leftover height (shrinking on short screens), the
+                    // player rows scale down only if they must, short
+                    // controls (chips/banners) sit in a bounded slot,
+                    // and the tall Pass-to handoff card overlays the
+                    // board centre — no token tap is possible during a
+                    // handoff, so the overlay blocks nothing. The
+                    // Results screen keeps its own scroll (not gameplay).
                     final boardVersion = state.version;
-                    // Reserve space for both profiles and a normal movement batch.
-                    // Larger text and unusually long batches remain scrollable.
-                    final minimumBoardFraction = constraints.maxHeight < 600
-                        ? .86
-                        : .72;
-                    final boardSize =
-                        MediaQuery.textScalerOf(context).scale(14) > 21
-                        ? width
-                        : (constraints.maxHeight - 432).clamp(
-                            width * minimumBoardFraction,
-                            width,
-                          );
-                    return SingleChildScrollView(
-                      key: _scrollViewport,
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            widget.online != null
-                                ? 'PRIVATE ROOM  •  ${state.mode == MatchMode.sathi ? 'SATHI 2V2' : 'INDIVIDUAL'}'
-                                : state.mode == MatchMode.sathi
-                                ? 'SAME PHONE  •  SATHI 2V2'
-                                : 'SAME PHONE  •  INDIVIDUAL',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: gold,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1,
+                    final shortHeight = constraints.maxHeight < 560;
+                    final isHandoff =
+                        state.phase == TurnPhase.turnComplete;
+                    Widget fittedRow(List<PlayerColor> colors) =>
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: SizedBox(
+                            width: constraints.maxWidth - 32,
+                            child: _playerRow(
+                              colors,
+                              showRollHint: shortHeight,
+                              shortHeight: shortHeight,
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          Center(
-                            child: Container(
-                              height: 3,
-                              width: 44,
-                              color: gold,
-                            ),
+                        );
+                    return Stack(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                widget.online != null
+                                    ? 'PRIVATE ROOM  •  ${state.mode == MatchMode.sathi ? 'SATHI 2V2' : 'INDIVIDUAL'}'
+                                    : state.mode == MatchMode.sathi
+                                    ? 'SAME PHONE  •  SATHI 2V2'
+                                    : 'SAME PHONE  •  INDIVIDUAL',
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: gold,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 1,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Center(
+                                child: Container(
+                                  height: 3,
+                                  width: 44,
+                                  color: gold,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Flexible(
+                                fit: FlexFit.loose,
+                                child: fittedRow([
+                                  PlayerColor.red,
+                                  PlayerColor.green,
+                                ]),
+                              ),
+                              const SizedBox(height: 4),
+                              Expanded(
+                                child: Stack(
+                                  children: [
+                                    Center(
+                                      child: LayoutBuilder(
+                                        builder: (_, boardConstraints) {
+                                          final boardSize = min(
+                                            boardConstraints.maxWidth,
+                                            boardConstraints.maxHeight,
+                                          );
+                                          return SizedBox(
+                                            width: boardSize,
+                                            height: boardSize,
+                                            child: BoardView(
+                                          key: const ValueKey('ludo-board'),
+                                          state: state,
+                                          legalTokens: legalTokens,
+                                          // FR-043: reduced motion stops
+                                          // the legal-token pop; the
+                                          // tokens still grow and glow
+                                          // statically so they stay
+                                          // findable.
+                                          reducedMotion:
+                                              _feedback.reduceMotion,
+                                          moveAnimation: _moveAnimation,
+                                          onMoveAnimationCompleted:
+                                              _onMoveAnimationCompleted,
+                                          onTokenTap: (color, token) =>
+                                              _moveToken(
+                                                color,
+                                                token,
+                                                boardVersion,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                    // Held-pass banner overlays the board
+                                    // top so showing it never shifts the
+                                    // board or the die.
+                                    if (_heldNext != null)
+                                      Align(
+                                        alignment: Alignment.topCenter,
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 8,
+                                          ),
+                                          child: _heldPassBanner(),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Flexible(
+                                fit: FlexFit.loose,
+                                child: fittedRow([
+                                  PlayerColor.blue,
+                                  PlayerColor.yellow,
+                                ]),
+                              ),
+                              // Short controls only (held-pass banner,
+                              // pills, pending-number chips) in a bounded
+                              // slot; the handoff card overlays instead.
+                              if (_controlsHasContent && !isHandoff) ...[
+                                const SizedBox(height: 8),
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxHeight: 150,
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.topCenter,
+                                    child: SizedBox(
+                                      width: constraints.maxWidth - 32,
+                                      child: LudogameCard(
+                                        padding: const EdgeInsets.all(12),
+                                        child: _controls(),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
-                          const SizedBox(height: 8),
-                          _playerRow([
-                            PlayerColor.red,
-                            PlayerColor.green,
-                          ], showRollHint: constraints.maxHeight < 600),
-                          const SizedBox(height: 6),
-                          Center(
-                            child: SizedBox(
-                              width: boardSize,
-                              child: BoardView(
-                                key: const ValueKey('ludo-board'),
-                                state: state,
-                                legalTokens: legalTokens,
-                                // FR-043: reduced motion stops the
-                                // legal-token pop; the tokens still grow
-                                // and glow statically so they stay findable.
-                                reducedMotion: _feedback.reduceMotion,
-                                moveAnimation: _moveAnimation,
-                                onMoveAnimationCompleted:
-                                    _onMoveAnimationCompleted,
-                                onTokenTap: (color, token) =>
-                                    _moveToken(color, token, boardVersion),
+                        ),
+                        if (isHandoff)
+                          Positioned.fill(
+                            child: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 448,
+                                    ),
+                                    child: LudogameCard(
+                                      padding: const EdgeInsets.all(16),
+                                      child: _controls(),
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                          const SizedBox(height: 6),
-                          _playerRow([
-                            PlayerColor.blue,
-                            PlayerColor.yellow,
-                          ], showRollHint: constraints.maxHeight < 600),
-                          // The controls card only appears when it has
-                          // something to show (handoff, banners, pills or
-                          // pending-number chips) — no empty text box.
-                          if (_controlsHasContent) ...[
-                            const SizedBox(height: 12),
-                            LudogameCard(
-                              padding: const EdgeInsets.all(16),
-                              child: _controls(),
-                            ),
-                          ],
-                        ],
-                      ),
+                      ],
                     );
                   },
                 ),
@@ -1075,7 +1305,11 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
-  Widget _playerRow(List<PlayerColor> colors, {required bool showRollHint}) {
+  Widget _playerRow(
+    List<PlayerColor> colors, {
+    required bool showRollHint,
+    bool shortHeight = false,
+  }) {
     final players = [
       for (final color in colors)
         ...state.players.where((p) => p.color == color),
@@ -1088,6 +1322,7 @@ class _GameScreenState extends State<GameScreen>
             players.single.color == PlayerColor.green ||
             players.single.color == PlayerColor.yellow,
         showRollHint: showRollHint,
+        shortHeight: shortHeight,
       );
     }
     return Row(
@@ -1101,6 +1336,7 @@ class _GameScreenState extends State<GameScreen>
               bottom: i == 1,
               showRollHint: showRollHint,
               compactSeats: true,
+              shortHeight: shortHeight,
             ),
           ),
         ],
@@ -1113,6 +1349,7 @@ class _GameScreenState extends State<GameScreen>
     bool bottom = false,
     bool showRollHint = false,
     bool compactSeats = false,
+    bool shortHeight = false,
   }) {
     RoomMember? member;
     for (final candidate in widget.online?.snapshot.members ?? <RoomMember>[]) {
@@ -1120,21 +1357,29 @@ class _GameScreenState extends State<GameScreen>
     }
     final displayName = member?.username ?? player.name;
     final actionVersion = state.version;
-    final active = state.active.color == player.color;
+    // The die (and turn glow) follow the finisher during a finisher die
+    // hold, otherwise the active player (FR-033: one die beside the
+    // current player).
+    final dieOwnerColor = _dieHoldColor ?? state.active.color;
+    final active = dieOwnerColor == player.color;
+    final avatarSize = shortHeight ? 38.0 : 46.0;
     final paneWidth = MediaQuery.sizeOf(context).width.clamp(0.0, 480.0);
-    // Compact rows hold the identity, the gap and the die side by side, so
-    // the identity may take at most the half-row minus the 56dp die, the
-    // 8dp gap and a 2dp slack. (The die grew 48 -> 56 in the tap-die change.)
-    final maxIdentityWidth = compactSeats ? (paneWidth - 44) / 2 - 66 : 112.0;
+    // Compact rows hold the identity, the gap and the 64dp die side by
+    // side, so the identity may take at most the half-row minus the die,
+    // the 8dp gap and slack. The identity floor is low (48) and the name
+    // ellipsises, so narrow (320dp) rows fit without overflow.
+    final maxIdentityWidth = compactSeats ? (paneWidth - 44) / 2 - 76 : 112.0;
     final isLocal = widget.online?.localColor == player.color;
-    final identityWidth = isLocal ? 132.0 : MediaQuery.textScalerOf(context)
-        .scale(66).clamp(widget.online == null ? 66.0 : 82.0, maxIdentityWidth);
+    final scaledIdentity = MediaQuery.textScalerOf(context).scale(66);
+    final identityWidth = isLocal
+        ? 124.0
+        : scaledIdentity.clamp(48.0, max(48.0, maxIdentityWidth)).toDouble();
     final identity = SizedBox(
       width: identityWidth,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox(height:46, child:Stack(alignment:Alignment.center, clipBehavior:Clip.none, children:[AnimatedBuilder(
+          SizedBox(height:avatarSize, child:Stack(alignment:Alignment.center, clipBehavior:Clip.none, children:[AnimatedBuilder(
             animation: _turnPulse,
             builder: (_, child) => Transform.scale(
               scale: active
@@ -1143,8 +1388,8 @@ class _GameScreenState extends State<GameScreen>
               child: child,
             ),
             child: Container(
-            width: 46,
-            height: 46,
+            width: avatarSize,
+            height: avatarSize,
             alignment: Alignment.center,
             padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
@@ -1250,14 +1495,15 @@ class _GameScreenState extends State<GameScreen>
     // The die is the roll control (FR-032/033/062): it sits beside the
     // current player's round photo only, and tapping it rolls — in a
     // handoff it accepts the handoff and rolls in the same tap. AI seats
-    // never get a tappable die; the AI timer rolls for them. The die stays
-    // 56dp: 60dp overflowed a Row at 2.0 text scale (see STATUS.md), so the
-    // premium look comes from the gold ring, glow and larger pips instead.
+    // never get a tappable die; the AI timer rolls for them. Latest
+    // premium die, 64dp: the player-row layout was fixed to fit it
+    // (identity floor 48 + ellipsised name), so it no longer overflows
+    // at 2.0 text scale or 320dp width.
     final dieAction = _dieAction(player, actionVersion);
-    final dieFace = _dieFace ?? state.lastRoll;
+    final dieFace = _dieFace ?? (_heldNext != null ? _heldRollValue : state.lastRoll);
     final dieButton = SizedBox(
-      width: 56,
-      height: 56,
+      width: 64,
+      height: 64,
       child: FilledButton(
         key: const ValueKey('roll-die'),
         style: FilledButton.styleFrom(
@@ -1272,7 +1518,7 @@ class _GameScreenState extends State<GameScreen>
           elevation: 0,
           shadowColor: const Color(0x99040C1C),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             side: BorderSide(
               color: _rolling
                   ? const Color(0xFFFFE7A4)
@@ -1285,9 +1531,9 @@ class _GameScreenState extends State<GameScreen>
         ),
         onPressed: dieAction,
         child: dieFace == 0
-            ? const Icon(Icons.casino_outlined, size: 34)
+            ? const Icon(Icons.casino_outlined, size: 38)
             : CustomPaint(
-                size: const Size(44, 44),
+                size: const Size(52, 52),
                 painter: _DiePips(dieFace),
               ),
       ),
@@ -1329,48 +1575,74 @@ class _GameScreenState extends State<GameScreen>
             },
             child: Container(
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                // Latest premium face: glossy ivory gradient, brightest at
-                // the top-left like light falling on a real die.
+                borderRadius: BorderRadius.circular(16),
+                // Latest premium 3D-feel face: glossy ivory-to-champagne
+                // gradient, brightest at the top-left like light falling
+                // on a real die, with a soft drop shadow.
                 gradient: const LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: [
                     Color(0xFFFFFFFF),
                     Color(0xFFFFFEF9),
-                    Color(0xFFF3E7C8),
+                    Color(0xFFF7EBC8),
+                    Color(0xFFEAD9A8),
                   ],
-                  stops: [0, .55, 1],
+                  stops: [0, .45, .8, 1],
                 ),
                 boxShadow: [
                   const BoxShadow(
-                    color: Color(0x66040C1C),
-                    offset: Offset(0, 3),
-                    blurRadius: 6,
+                    color: Color(0x80040C1C),
+                    offset: Offset(0, 4),
+                    blurRadius: 8,
                   ),
                   if (active)
                     BoxShadow(
                       color: gold.withValues(
-                        alpha: _rolling ? .8 : .45,
+                        alpha: _rolling ? .85 : .5,
                       ),
-                      blurRadius: _rolling ? 16 : 10,
+                      blurRadius: _rolling ? 18 : 12,
                       spreadRadius: 1,
                     ),
                 ],
               ),
-              child: Semantics(
-                key: active ? _dieAnchor : null,
-                button: true,
-                enabled: dieAction != null,
-                label: dieAction != null
-                    ? 'Tap the die to roll for ${player.name}'
-                    : 'Die for ${player.name}. ${state.lastRoll == 0 ? 'Not rolled' : 'Die ${state.lastRoll}'}',
-                child: Tooltip(
-                  message: dieAction != null
-                      ? 'Tap the die to roll'
-                      : 'Current die',
-                  child: dieButton,
-                ),
+              child: Stack(
+                children: [
+                  // Inner gloss: a soft highlight across the top half so
+                  // the face reads as a rounded physical die.
+                  Positioned(
+                    left: 6,
+                    right: 6,
+                    top: 4,
+                    height: 26,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Colors.white.withValues(alpha: .85),
+                            Colors.white.withValues(alpha: 0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Semantics(
+                    button: true,
+                    enabled: dieAction != null,
+                    label: dieAction != null
+                        ? 'Tap the die to roll for ${player.name}'
+                        : 'Die for ${player.name}. ${dieFace == 0 ? 'Not rolled' : 'Die $dieFace'}',
+                    child: Tooltip(
+                      message: dieAction != null
+                          ? 'Tap the die to roll'
+                          : 'Current die',
+                      child: dieButton,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -1434,33 +1706,39 @@ class _GameScreenState extends State<GameScreen>
     );
     // The die's state label sits under the avatar-and-die row, aligned to
     // the die's side (left for the bottom rows, right for the top rows).
+    // Its width is capped at the avatar-and-die width so a longer label
+    // ("Rolled 3 — No move") can never widen the column and shift the die.
     final dieLabelText = _dieLabel(player, active, dieAction);
     final dieLabel = dieLabelText == null
         ? null
         : Padding(
             padding: const EdgeInsets.only(top: 3),
-            child: Semantics(
-              liveRegion: true,
-              child: Text(
-                dieLabelText,
-                key: const ValueKey('die-label'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: gold,
-                  fontSize: 11,
-                  height: 1.2,
-                  fontWeight: FontWeight.w700,
+            child: SizedBox(
+              width: identityWidth + 72,
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  dieLabelText,
+                  key: const ValueKey('die-label'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: bottom ? TextAlign.left : TextAlign.right,
+                  style: const TextStyle(
+                    color: gold,
+                    fontSize: 11,
+                    height: 1.2,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ),
           );
     if (isLocal) {
-      final localWidth = compactSeats ? min(145.0, (paneWidth - 44) / 2) : 145.0;
+      final localWidth = compactSeats ? min(152.0, (paneWidth - 44) / 2) : 152.0;
       return Column(crossAxisAlignment:bottom ? CrossAxisAlignment.end : CrossAxisAlignment.start,children:[
         SizedBox(width:localWidth,child:Stack(clipBehavior:Clip.none,children:[
-          SizedBox(width:132,child:identity),
-          if(active)Positioned(left:localWidth - 56,top:0,child:die),
+          SizedBox(width:124,child:identity),
+          if(active)Positioned(left:localWidth - 64,top:0,child:die),
         ])),
         if (dieLabel != null)
           SizedBox(
@@ -1560,6 +1838,42 @@ class _GameScreenState extends State<GameScreen>
       ],
     ),
   );
+
+  /// Gold pill shown while an instant pass is held on the roller's die:
+  /// the settled result and the reason the turn passes, readable before
+  /// the die moves to the next player.
+  Widget _heldPassBanner() {
+    final threeSixes = _heldNext!.message.contains('Three sixes');
+    return Container(
+      key: const ValueKey('held-pass-banner'),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFE7A4),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: gold, width: 1.5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.info_outline, color: navy, size: 18),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              threeSixes
+                  ? '${state.active.name} rolled three sixes — turn passes'
+                  : '${state.active.name} rolled $_heldRollValue — No move — turn passes',
+              style: const TextStyle(
+                color: navy,
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _controls() {
     final actionVersion = state.version;
