@@ -156,6 +156,7 @@ void main() {
           aiReadDelay: short,
           aiNoMoveDelay: const Duration(milliseconds: 500),
           tumbleDuration: short,
+          passHoldDelay: short,
           aiNextInt: (_) => 0,
           rollDice: () => 1,
         ),
@@ -194,8 +195,8 @@ void main() {
       'Tap to roll',
     );
     final die = tester.getSize(find.byKey(const ValueKey('roll-die')));
-    expect(die.width, 56);
-    expect(die.height, 56);
+    expect(die.width, 64);
+    expect(die.height, 64);
     await tap(tester, find.byKey(const ValueKey('roll-die')));
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('die-label'))).data,
