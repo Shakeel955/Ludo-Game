@@ -8,6 +8,10 @@ import 'package:ludo_mobile/services/voice_transport.dart';
 
 class _Transport implements VoiceTransport {
   bool failConnect = false;
+
+  /// AT-28: simulate the OS denying microphone permission — enabling the
+  /// microphone throws, disabling it still succeeds.
+  bool failMicrophone = false;
   bool connected = false;
   final microphones = <bool>[];
   final speakers = <bool>[];
@@ -22,6 +26,9 @@ class _Transport implements VoiceTransport {
   @override
   Future<void> microphone(bool enabled) async {
     microphones.add(enabled);
+    if (enabled && failMicrophone) {
+      throw StateError('Microphone permission denied');
+    }
   }
 
   @override
@@ -40,6 +47,7 @@ class _Communication implements MatchCommunication {
   final sent = <String>[];
   final blocked = <String>[];
   final reports = <String>[];
+  final micStatusCalls = <bool>[];
   bool mic = false;
   final blockChanges = StreamController<void>.broadcast();
   final muted = <String>{};
@@ -72,6 +80,7 @@ class _Communication implements MatchCommunication {
 
   @override
   Future<void> micStatus(bool enabled) async {
+    micStatusCalls.add(enabled);
     mic = enabled;
   }
 
@@ -172,6 +181,75 @@ void main() {
       ]);
       await session.closeVoice();
       await gateway.blockChanges.close();
+      session.dispose();
+    },
+  );
+
+  test(
+    'AT-28 OS microphone denial: mic stays off, no mic-status is sent, '
+    'notice shown, chat and speaker still work',
+    () async {
+      final transport = _Transport()..failMicrophone = true;
+      final gateway = _Communication();
+      final session = SocialSession(gateway, transport: transport);
+
+      await session.toggleMic();
+      // The mic never turned on, the transport was told to disable it
+      // again, and no mic-on status ever reached the gateway.
+      expect(session.micOn, isFalse);
+      expect(transport.microphones, [true, false]);
+      expect(gateway.micStatusCalls, isEmpty);
+      expect(gateway.mic, isFalse);
+      expect(session.notice, contains('Microphone is unavailable'));
+      expect(session.notice, contains('Gameplay is still available'));
+
+      // Chat still works after the denial.
+      expect(await session.send('still here', 'action-1'), isTrue);
+      expect(gateway.sent, ['still here']);
+
+      // Listening (speaker) is unaffected by the mic denial.
+      await session.toggleSpeaker();
+      expect(session.speakerOn, isTrue);
+      expect(session.micOn, isFalse);
+      expect(gateway.micStatusCalls, isEmpty);
+
+      await session.closeVoice();
+      session.dispose();
+    },
+  );
+
+  test(
+    'AT-60 mic on + speaker off: speaker(false) recorded, microphone not '
+    'revoked, chat still works',
+    () async {
+      final transport = _Transport();
+      final gateway = _Communication();
+      final session = SocialSession(gateway, transport: transport);
+
+      await session.toggleMic();
+      expect(session.micOn, isTrue);
+      expect(gateway.micStatusCalls, [true]);
+
+      await session.toggleSpeaker();
+      expect(session.speakerOn, isTrue);
+      expect(transport.speakers, [true]);
+
+      // Turning the speaker off must not touch the microphone.
+      await session.toggleSpeaker();
+      expect(session.speakerOn, isFalse);
+      expect(transport.speakers, [true, false]);
+      expect(session.micOn, isTrue);
+      expect(transport.microphones, [true]);
+      expect(gateway.micStatusCalls, [true]);
+      expect(gateway.mic, isTrue);
+
+      // Chat still works with the speaker off and the mic on.
+      expect(await session.send('can you hear me', 'action-2'), isTrue);
+      expect(gateway.sent, ['can you hear me']);
+
+      await session.closeVoice();
+      expect(session.micOn, isFalse);
+      expect(session.speakerOn, isFalse);
       session.dispose();
     },
   );

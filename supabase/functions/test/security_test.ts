@@ -337,3 +337,257 @@ Deno.test('Voice tokens are server-signed, room-scoped, audio-only and apply blo
     priorSecret?Deno.env.set('LIVEKIT_API_SECRET',priorSecret):Deno.env.delete('LIVEKIT_API_SECRET');
   }
 });
+
+// ---------------------------------------------------------------------------
+// SRS acceptance closures (local/dev-stack halves). Appended 2026-11-28.
+// ---------------------------------------------------------------------------
+
+Deno.test('AT-03 server die is uniform: 120k secureIndex(6) draws within +/-2.5%', () => {
+  const total = 120000;
+  const counts = [0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < total; i++) counts[secureIndex(6)]++;
+  const expected = total / 6;
+  for (let face = 0; face < 6; face++) {
+    const deviation = Math.abs(counts[face] - expected) / expected;
+    assert(deviation <= 0.025);
+  }
+});
+
+Deno.test('AT-13 mode-change operations after start are rejected, state unchanged', async () => {
+  const original = globalThis.fetch;
+  let writes = 0;
+  const state = JSON.parse(globalThis.ludoCommand(JSON.stringify({action:'start',mode:'individual',starter:0,
+    players:[{color:'red',name:'Red'},{color:'yellow',name:'Yellow'}]}))).state;
+  globalThis.fetch = async (url, options) => {
+    const path = String(url);
+    if (options?.method === 'POST') writes++;
+    if (path.endsWith('/auth/v1/user')) return json({id:user});
+    if (path.includes('/room_members?')) return json([
+      {user_id:user,color:'red',join_order:1,connected:true,disconnected_at:null,mic_on:false},
+      {user_id:other,color:'yellow',join_order:2,connected:true,disconnected_at:null,mic_on:false}]);
+    if (path.includes('/rooms?')) return json([{id,code:'ABC123',host_id:user,player_count:2,mode:'individual',status:'playing',version:3}]);
+    if (path.includes('/matches?')) return json([{id,state,version:0,action_deadline:null}]);
+    if (path.includes('/profiles?')) return json([{user_id:user,display_name:'Red'},{user_id:other,display_name:'Yellow'}]);
+    if (path.includes('/profile_photos?') || path.includes('/match_actions?')) return json([]);
+    throw Error(`Unexpected request: ${path}`);
+  };
+  try {
+    const before = await room(request({operation:'get',roomId:id}));
+    assert(before.status === 200);
+    const beforeBody = await before.json() as {match:{version:number;state:{mode:string}}};
+    for (const operation of ['setMode','changeMode']) {
+      const result = await room(request({operation,roomId:id,mode:'sathi'}));
+      assert(result.status === 400);
+      assert((await result.json()).code === 'INVALID_OPERATION');
+    }
+    assert(writes === 0);
+    const after = await room(request({operation:'get',roomId:id}));
+    assert(after.status === 200);
+    const afterBody = await after.json() as {match:{version:number;state:{mode:string}}};
+    assert(afterBody.match.version === beforeBody.match.version);
+    assert(afterBody.match.state.mode === 'individual');
+  } finally { globalThis.fetch = original; }
+});
+
+Deno.test('AT-06 malformed room codes and join RPC errors carry specific codes', async () => {
+  const original = globalThis.fetch;
+  let rpcCalls = 0;
+  let rpcError: string | null = null;
+  globalThis.fetch = async (url, options) => {
+    const path = String(url);
+    if (path.endsWith('/auth/v1/user')) return json({id:user});
+    if (path.includes('/rpc/join_private_room') && options?.method === 'POST') {
+      rpcCalls++;
+      return rpcError ? json({message:rpcError}, 400) : json(id);
+    }
+    return json([]);
+  };
+  try {
+    for (const code of ['abc123','ABC12','ABC1234','AB-123','ABC 23','', 123456]) {
+      const result = await room(request({operation:'join',code}));
+      assert(result.status === 400);
+      assert((await result.json()).code === 'INVALID_CODE');
+    }
+    assert(rpcCalls === 0);
+    for (const code of ['ROOM_UNAVAILABLE','MATCH_ALREADY_STARTED','ROOM_FULL','RECONNECT_EXPIRED']) {
+      rpcError = code;
+      const result = await room(request({operation:'join',code:'ABC123'}));
+      assert(result.status === 409);
+      assert((await result.json()).code === code);
+    }
+    assert(rpcCalls === 4);
+  } finally { globalThis.fetch = original; }
+});
+
+Deno.test('AT-47 room snapshot carries the updated username and no email anywhere', async () => {
+  const original = globalThis.fetch;
+  const state = JSON.parse(globalThis.ludoCommand(JSON.stringify({action:'start',mode:'individual',starter:0,
+    players:[{color:'red',name:'Red'},{color:'yellow',name:'Yellow'}]}))).state;
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    if (path.endsWith('/auth/v1/user')) return json({id:user});
+    if (path.includes('/room_members?')) return json([
+      {user_id:user,color:'red',join_order:1,connected:true,disconnected_at:null,mic_on:false},
+      {user_id:other,color:'yellow',join_order:2,connected:true,disconnected_at:null,mic_on:false}]);
+    if (path.includes('/rooms?')) return json([{id,code:'ABC123',host_id:user,player_count:2,mode:'individual',status:'playing',version:3}]);
+    if (path.includes('/matches?')) return json([{id,state,version:0,action_deadline:null}]);
+    // Even if the profile row carried an email, the public mapping must
+    // never forward it into the room snapshot.
+    if (path.includes('/profiles?')) return json([
+      {user_id:user,display_name:'RenamedPlayer',email:'secret-one@example.com'},
+      {user_id:other,display_name:'Yellow',email:'secret-two@example.com'}]);
+    if (path.includes('/profile_photos?')) return json([]);
+    throw Error(`Unexpected request: ${path}`);
+  };
+  try {
+    const result = await room(request({operation:'get',roomId:id}));
+    assert(result.status === 200);
+    const text = await result.text();
+    const body = JSON.parse(text) as {members:{user_id:string;username:string}[]};
+    assert(body.members.find((m) => m.user_id === user)?.username === 'RenamedPlayer');
+    assert(!text.toLowerCase().includes('email'));
+    assert(!text.includes('secret-one@example.com'));
+    assert(!text.includes('secret-two@example.com'));
+  } finally { globalThis.fetch = original; }
+});
+
+Deno.test('AT-ADM-07/19 moderator report reads are scoped to assigned cases', async () => {
+  const original = globalThis.fetch;
+  const urls: string[] = [];
+  let assignedRows: unknown[] = [{id,match_id:other,target_id:other,category:'Spam',status:'open',assigned_staff:user,version:1,created_at:'2026-11-28T00:00:00Z'}];
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    urls.push(path);
+    if (path.endsWith('/auth/v1/user')) return json({id:user});
+    if (path.includes('/admin_accounts?')) return json([{role:'moderator'}]);
+    if (path.includes('/reports?')) return json(assignedRows);
+    return json([]);
+  };
+  try {
+    // Assigned case: readable, and the query is scoped to this moderator.
+    const assigned = await admin(request({operation:'report',id}));
+    assert(assigned.status === 200);
+    assert(urls.some((u) => u.includes('/reports?') && u.includes(`assigned_staff=eq.${user}`)));
+    // The reports list is scoped the same way.
+    urls.length = 0;
+    const list = await admin(request({operation:'reports'}));
+    assert(list.status === 200);
+    assert(urls.some((u) => u.includes('/reports?') && u.includes(`assigned_staff=eq.${user}`)));
+    // Unassigned case: the scoped query finds nothing -> 404.
+    assignedRows = [];
+    const unassigned = await admin(request({operation:'report',id}));
+    assert(unassigned.status === 404);
+    assert((await unassigned.json()).code === 'CASE_UNAVAILABLE');
+    // The owner-only matches list stays forbidden for moderators.
+    const matches = await admin(request({operation:'matches'}));
+    assert(matches.status === 403);
+  } finally { globalThis.fetch = original; }
+});
+
+Deno.test('AT-ADM-18 revoking the admin assignment denies the same token', async () => {
+  const original = globalThis.fetch;
+  let active = true;
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    if (path.endsWith('/auth/v1/user')) return json({id:user});
+    if (path.includes('/admin_accounts?')) {
+      assert(path.includes('active=eq.true'));
+      return json(active ? [{role:'moderator'}] : []);
+    }
+    if (path.includes('/reports?')) return json([]);
+    return json([]);
+  };
+  try {
+    assert((await admin(request({operation:'session'}))).status === 200);
+    active = false;
+    const denied = await admin(request({operation:'session'}));
+    assert(denied.status === 403);
+    assert((await denied.json()).code === 'ACCESS_DENIED');
+  } finally { globalThis.fetch = original; }
+});
+
+Deno.test('AT-ADM-04/14 revenue payload keeps estimated/finalized/paid distinct and Unavailable', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    if (path.endsWith('/auth/v1/user')) return json({id:user});
+    if (path.includes('/admin_accounts?')) return json([{role:'owner_admin'}]);
+    return json([]);
+  };
+  try {
+    const result = await admin(request({operation:'revenue'}));
+    assert(result.status === 200);
+    const data = await result.json() as Record<string, unknown>;
+    assert(data.estimated === null && data.finalized === null && data.paid === null && data.lastSynced === null);
+    assert(String(data.status).includes('Unavailable'));
+    assert('estimated' in data && 'finalized' in data && 'paid' in data);
+    assert(data.estimated === data.finalized && data.finalized === data.paid);
+    // The three figures are separate fields, not one merged number.
+    assert(Object.keys(data).filter((k) => ['estimated','finalized','paid'].includes(k)).length === 3);
+  } finally { globalThis.fetch = original; }
+});
+
+Deno.test('AT-ADM-09/15 action ids and expected versions reach the RPCs unchanged; STALE_ROLE surfaces', async () => {
+  const original = globalThis.fetch;
+  const calls: {path:string;body:Record<string,unknown>}[] = [];
+  let staleRole = false;
+  globalThis.fetch = async (url, options) => {
+    const path = String(url);
+    if (path.endsWith('/auth/v1/user')) return json({id:user});
+    if (path.includes('/admin_accounts?')) return json([{role:'owner_admin'}]);
+    if (options?.method === 'POST') {
+      calls.push({path, body: JSON.parse(String(options.body)) as Record<string,unknown>});
+      if (staleRole && path.includes('admin_change_role')) return json({message:'STALE_ROLE'}, 400);
+      return json({ok:true});
+    }
+    return json([]);
+  };
+  try {
+    const review = await admin(request({operation:'reviewReport',id,actionId:id,expectedVersion:7,decision:'resolved',reason:'reviewed evidence'}));
+    assert(review.status === 200);
+    const sanction = await admin(request({operation:'sanction',id:other,action:'warning',reason:'first warning',actionId:id}));
+    assert(sanction.status === 200);
+    const role = await admin(request({operation:'changeRole',id:other,role:'moderator',reason:'new moderator',actionId:id,expectedVersion:2}));
+    assert(role.status === 200);
+    assert(calls.length === 3);
+    assert(calls[0].body.p_action === id && calls[0].body.p_expected === 7);
+    assert(calls[1].body.p_action_id === id);
+    assert(calls[2].body.p_action === id && calls[2].body.p_expected === 2);
+    staleRole = true;
+    const conflict = await admin(request({operation:'changeRole',id:other,role:'moderator',reason:'retry with stale version',actionId:id,expectedVersion:2}));
+    assert(conflict.status === 409);
+    assert((await conflict.json()).code === 'STALE_ROLE');
+  } finally { globalThis.fetch = original; }
+});
+
+Deno.test('AT-ADM-20 audit rows carry actor/action/target/reason/time and cannot be mutated', async () => {
+  const original = globalThis.fetch;
+  const urls: string[] = [];
+  let role = 'moderator';
+  const auditRow = {actor_id:user,action:'sanction',target:other,reason:'first warning',occurred_at:'2026-11-28T00:00:00Z'};
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    urls.push(path);
+    if (path.endsWith('/auth/v1/user')) return json({id:user});
+    if (path.includes('/admin_accounts?')) return json([{role}]);
+    if (path.includes('/admin_audit?')) return json([auditRow]);
+    return json([]);
+  };
+  try {
+    const result = await admin(request({operation:'audit'}));
+    assert(result.status === 200);
+    const data = await result.json() as {rows:Record<string,unknown>[]};
+    const row = data.rows[0];
+    for (const key of ['actor_id','action','target','reason','occurred_at']) assert(key in row);
+    assert(urls.some((u) => u.includes('/admin_audit?') && u.includes(`actor_id=eq.${user}`)));
+    assert(urls.some((u) => u.includes('select=actor_id,action,target,reason,occurred_at')));
+    // No audit-mutation operation exists for either role.
+    for (const operation of ['deleteAudit','editAudit','updateAudit','clearAudit']) {
+      assert((await admin(request({operation,id}))).status === 403);
+    }
+    role = 'owner_admin';
+    for (const operation of ['deleteAudit','editAudit']) {
+      assert((await admin(request({operation,id}))).status === 403);
+    }
+  } finally { globalThis.fetch = original; }
+});
