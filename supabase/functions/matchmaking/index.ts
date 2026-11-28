@@ -21,15 +21,29 @@
 // keeps a friend party on one team and fills only requested HUMAN seats.
 // A ticket is assigned to at most one match: matching only ever updates
 // tickets still in status 'searching'.
+//
+// Bridge (202611280001_matchmaking_bridge.sql): once a match forms, the
+// function builds the engine start state (same construction as the room
+// function's begin) and calls start_matchmaking_match, which creates the
+// playable rooms/room_members/matches rows. status then returns the
+// bridged roomId/matchId alongside the seats so the client can open the
+// online RoomSession. The bridge is best-effort and idempotent: pairing
+// never rolls back if room creation hiccups, and status retries the
+// bridge while a matched match has no room yet.
+import '../_shared/engine.js';
 import {ApiError, Service, body, cors, failure, reply} from '../_shared/service.ts';
+import {roomCode, secureIndex} from '../_shared/random.ts';
+
+declare global { var ludoCommand: (json: string) => string; }
 
 type Ticket = {id: string; user_id: string; mode: string; seat_count: number;
   human_seats: number; ai_seats: number; friend_id: string | null;
   friend_name: string | null; status: string; match_id: string | null;
   timeout_seconds: number; created_at: string; expires_at: string};
-type Match = {id: string; mode: string; seat_count: number; seats: Seat[]};
+type Match = {id: string; mode: string; seat_count: number; seats: Seat[];
+  room_id?: string | null; play_match_id?: string | null};
 type Seat = {user_id: string; color: string; team: number | null;
-  is_ai: boolean; is_friend: boolean};
+  is_ai: boolean; is_friend: boolean; display_name?: string};
 const colors = ['red','green','yellow','blue'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const displayName = /^[A-Za-z0-9 _.-]{1,30}$/;
@@ -131,11 +145,62 @@ async function tryMatch(service: Service) {
   }
 }
 
+function engine(input: Record<string, unknown>) {
+  const result = JSON.parse(globalThis.ludoCommand(JSON.stringify(input)));
+  if (!result.ok) throw new ApiError(409, result.code);
+  return result.state;
+}
+
+// Display names for the matched card and the start state. Best-effort:
+// a profile hiccup must never block pairing.
+async function enrichNames(service: Service, seats: Seat[]): Promise<Seat[]> {
+  try {
+    const ids = seats.filter((s) => !s.is_ai).map((s) => s.user_id).join(',');
+    const profiles: {user_id: string; display_name: string}[] = ids
+      ? await service.request(`/rest/v1/profiles?user_id=in.(${ids})&select=user_id,display_name`)
+      : [];
+    return seats.map((s) => ({
+      ...s,
+      display_name: s.is_ai
+        ? 'AI'
+        : profiles.find((p) => p.user_id === s.user_id)?.display_name ?? 'Player',
+    }));
+  } catch (_) {
+    return seats.map((s) => ({...s, display_name: s.is_ai ? 'AI' : 'Player'}));
+  }
+}
+
+// Creates the playable online match for a formed matchmaking match via
+// the start_matchmaking_match RPC (idempotent in SQL). Returns the
+// bridged ids, or null when the bridge could not run — pairing stands
+// either way and status retries while room_id is still null.
+async function bridge(service: Service, match: Match): Promise<{room_id: string; match_id: string} | null> {
+  try {
+    const players = match.seats.map((s) => ({
+      color: s.color,
+      name: s.display_name ?? (s.is_ai ? 'AI' : 'Player'),
+      seatType: s.is_ai ? 'ai' : 'human',
+      difficulty: 'easy',
+    })).sort((a, b) => colors.indexOf(a.color) - colors.indexOf(b.color));
+    const state = engine({action: 'start', mode: match.mode,
+      starter: secureIndex(players.length), players});
+    const bridged = await service.request('/rest/v1/rpc/start_matchmaking_match', {
+      method: 'POST',
+      body: JSON.stringify({p_matchmaking_match: match.id, p_code: roomCode(), p_state: state}),
+    });
+    if (!bridged || typeof bridged.room_id !== 'string') return null;
+    return {room_id: bridged.room_id, match_id: bridged.match_id};
+  } catch (_) {
+    return null;
+  }
+}
+
 async function formMatch(service: Service, mode: string, members: Ticket[], seats: Seat[]) {
+  const named = await enrichNames(service, seats);
   const match: Match[] = await service.request('/rest/v1/matchmaking_matches', {
     method:'POST',
     headers:{Prefer:'return=representation'},
-    body: JSON.stringify({mode, seat_count: members[0].seat_count, seats}),
+    body: JSON.stringify({mode, seat_count: members[0].seat_count, seats: named}),
   });
   const matchId = match[0].id;
   // Only tickets still searching are assigned — a ticket cancelled while
@@ -145,6 +210,9 @@ async function formMatch(service: Service, mode: string, members: Ticket[], seat
       `/rest/v1/matchmaking_tickets?id=eq.${m.id}&status=eq.searching`,
       {method:'PATCH', body: JSON.stringify({status:'matched', match_id: matchId})});
   }
+  // Bridge to a playable online room. Best-effort: if it cannot run now,
+  // status retries it (the RPC is idempotent, so no duplicate rooms).
+  await bridge(service, match[0]);
 }
 
 function present(t: Ticket, match: Match | null) {
@@ -154,7 +222,10 @@ function present(t: Ticket, match: Match | null) {
     match_id: t.match_id, timeout_seconds: t.timeout_seconds,
     created_at: t.created_at, expires_at: t.expires_at},
     ...(match ? {match: {id: match.id, mode: match.mode,
-      seat_count: match.seat_count, seats: match.seats}} : {})};
+      seat_count: match.seat_count, seats: match.seats,
+      // Present only once the bridge created the playable online room;
+      // the client opens GameScreen(online: RoomSession) for room_id.
+      ...(match.room_id ? {room_id: match.room_id, play_match_id: match.play_match_id ?? null} : {})}} : {})};
 }
 
 export async function handle(request: Request) {
@@ -205,6 +276,14 @@ export async function handle(request: Request) {
         const rows: Match[] = await service.request(
           `/rest/v1/matchmaking_matches?id=eq.${ticket.match_id}&select=*`);
         match = rows[0] ?? null;
+        // Bridge retry: a match formed while the bridge could not run
+        // gets its playable room on a later status poll (idempotent).
+        if (match && !match.room_id) {
+          const bridged = await bridge(service, match);
+          if (bridged) {
+            match = {...match, room_id: bridged.room_id, play_match_id: bridged.match_id};
+          }
+        }
       }
       return reply(present(ticket, match));
     }

@@ -46,7 +46,7 @@ export async function handle(request:Request) {
       return reply({message:result});
     }
     if(input.operation==='block') {
-      if(typeof input.targetId!=='string'||!uuid.test(input.targetId))throw new ApiError(400,'INVALID_PLAYER');
+      if(typeof input.targetId!=='string'||!uuid.test(input.targetId)||input.targetId===user)throw new ApiError(400,'INVALID_PLAYER');
       await service.request('/rest/v1/rpc/block_match_player',{method:'POST',body:JSON.stringify({p_user:user,p_target:input.targetId,p_match:game.id})});
       return reply({blocked:true});
     }

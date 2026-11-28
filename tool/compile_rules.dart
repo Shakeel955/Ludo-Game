@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:js_interop';
 
 import 'package:ludo_mobile/core/rules/board_geometry.dart';
+import 'package:ludo_mobile/core/rules/ludo_ai.dart';
 import 'package:ludo_mobile/core/rules/match_state.dart';
 import 'package:ludo_mobile/core/rules/match_codec.dart';
 import 'package:ludo_mobile/core/rules/rules_engine.dart';
@@ -25,6 +26,14 @@ String transition(String encoded) {
             PlayerState(
               color: PlayerColor.values.byName(p['color'] as String),
               name: p['name'] as String,
+              // Matchmaking seats may be server bots (AI). Private rooms
+              // never send these fields and stay all-human, as before.
+              seatType: p['seatType'] == null
+                  ? SeatType.human
+                  : SeatType.values.byName(p['seatType'] as String),
+              difficulty: p['difficulty'] == null
+                  ? AiDifficulty.easy
+                  : AiDifficulty.values.byName(p['difficulty'] as String),
             ),
         ],
       );
@@ -32,6 +41,27 @@ String transition(String encoded) {
       final state = MatchCodec.decode(
         jsonEncode({'schema': 1, 'state': input['state']}),
       );
+      if (action == 'ai') {
+        // Server-bot move choice: the same LudoAi tiers as on-device.
+        // The caller supplies one random draw for the easy tier; the
+        // choice itself is computed here, never in JS. Returns
+        // {ok:true, move:{rollId,token}|null} — null when the bot has
+        // no legal move (the engine settles that case itself).
+        final draw = input['draw'] as int? ?? 0;
+        final move = LudoAi.choose(
+          state,
+          AiDifficulty.values.byName(
+            input['difficulty'] as String? ?? 'easy',
+          ),
+          nextInt: (bound) => draw % bound,
+        );
+        return jsonEncode({
+          'ok': true,
+          'move': move == null
+              ? null
+              : {'rollId': move.rollId, 'token': move.token},
+        });
+      }
       final expected = input['expectedVersion'] as int;
       final actor = PlayerColor.values.byName(input['actor'] as String);
       result = switch (action) {

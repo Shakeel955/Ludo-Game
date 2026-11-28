@@ -20,7 +20,11 @@ export class Service {
       const error = await response.json().catch(() => ({}));
       const allowed = ['ALREADY_IN_ROOM','ROOM_UNAVAILABLE','MATCH_ALREADY_STARTED','ROOM_FULL',
         'STALE_VERSION','ACTION_ID_REUSED','NOT_EXPIRED','NOT_A_MEMBER','ACTION_EXPIRED',
-        'STALE_ROOM','HOST_REQUIRED','ROOM_NOT_FULL','STALE_PROFILE','STALE_REPORT','RECONNECT_EXPIRED'];
+        'STALE_ROOM','HOST_REQUIRED','ROOM_NOT_FULL','STALE_PROFILE','STALE_REPORT','RECONNECT_EXPIRED',
+        // admin_change_role raises STALE_ROLE on a version conflict
+        // (202611240002_admin_sanctions.sql); without this entry the
+        // specific code was masked as SERVICE_UNAVAILABLE (AT-ADM-15).
+        'STALE_ROLE'];
       if (error.message === 'ACCESS_DENIED') throw new ApiError(403, 'ACCESS_DENIED');
       if (error.message === 'CHAT_RATE_LIMIT') throw new ApiError(429, 'CHAT_RATE_LIMIT');
       if (['INVALID_MESSAGE','INVALID_REPORT'].includes(error.message)) throw new ApiError(400,error.message);
