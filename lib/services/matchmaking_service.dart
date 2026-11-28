@@ -178,12 +178,20 @@ class MatchedGame {
     required this.seatCount,
     required this.seats,
     required this.createdAt,
+    this.roomId,
+    this.playMatchId,
   });
   final String id;
   final MatchMode mode;
   final int seatCount;
   final List<MatchedSeat> seats;
   final DateTime createdAt;
+
+  /// Bridged online room + playable match ids (live matchmaking only,
+  /// set by the start_matchmaking_match bridge). Null for the local/dev
+  /// matcher, whose matches start as on-device previews.
+  final String? roomId;
+  final String? playMatchId;
 
   int get aiSeats => seats.where((s) => s.isAi).length;
   int get humanSeats => seats.where((s) => !s.isAi).length;

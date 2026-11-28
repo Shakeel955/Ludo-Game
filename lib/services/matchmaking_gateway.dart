@@ -2,19 +2,22 @@ import 'dart:async';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../core/rules/board_geometry.dart';
 import '../core/rules/match_state.dart';
+import 'account_gateway.dart';
 import 'matchmaking_service.dart';
 
 /// Transport for random matchmaking (FR-017/018).
 ///
-/// The app uses [LocalMatchmakingGateway] in dev: tickets live in a
-/// [MatchmakingService] in memory and the local matcher pairs compatible
-/// tickets. [SupabaseMatchmaking] is the live shape — same seat/team rules
-/// enforced by the `matchmaking` edge function — but that function is NOT
-/// deployed (see supabase/functions/matchmaking/index.ts and
-/// ~/workspace/ludo-matchmaking/STATUS.md). Do not swap the gateway until
-/// the migration is applied, the function is deployed, and the owner has
-/// signed off the live backend (G-TECH/G-BACKEND).
+/// [selectMatchmakingGateway] picks the transport: [SupabaseMatchmaking]
+/// when the app was built with Supabase env configured (a
+/// [SupabaseAccounts] instance exists only then — same signal as
+/// SupabaseAccounts.fromEnvironment), otherwise [LocalMatchmakingGateway]
+/// for dev/offline: tickets live in a [MatchmakingService] in memory and
+/// the local matcher pairs compatible tickets. The live backend is still
+/// source-only until the migrations are applied and the functions
+/// deployed with owner signoff (G-TECH/G-BACKEND); with no env configured
+/// the local path is used exactly as before.
 abstract class MatchmakingGateway {
   String get userId;
   String get displayName;
@@ -122,11 +125,27 @@ class LocalMatchmakingGateway implements MatchmakingGateway {
   }
 }
 
-/// Live gateway (NOT deployed). Mirrors the [SupabaseRooms] call shape:
-/// one `matchmaking` edge function, operations `enqueue` / `cancel` /
-/// `status`, server-authoritative seats and teams. Invoking it before the
-/// function is deployed fails with a plain message — never a silent
-/// local fallback, so a missing backend cannot masquerade as a match.
+/// Picks the matchmaking transport for [accounts]: the live Supabase
+/// gateway when Supabase env is configured, otherwise the local/dev
+/// gateway. [accounts] must be signed in (the '/random' route sends
+/// guests to sign-in first, FR-058).
+MatchmakingGateway selectMatchmakingGateway(AccountGateway accounts) =>
+    accounts is SupabaseAccounts
+        ? SupabaseMatchmaking(accounts.client)
+        : LocalMatchmakingGateway(
+            userId: accounts.userId!,
+            displayName: accounts.displayName ?? 'Player',
+          );
+
+/// Live gateway. Mirrors the [SupabaseRooms] call shape: one
+/// `matchmaking` edge function, operations `enqueue` / `cancel` /
+/// `status`, server-authoritative seats and teams. Once a match forms,
+/// the server bridges it into a playable online room and `status`
+/// returns the seats plus `room_id`/`play_match_id`, which become
+/// [MatchedGame.roomId]/[MatchedGame.playMatchId] so the app can open
+/// GameScreen(online: RoomSession). Invoking it before the function is
+/// deployed fails with a plain message — never a silent local fallback,
+/// so a missing backend cannot masquerade as a match.
 class SupabaseMatchmaking implements MatchmakingGateway {
   SupabaseMatchmaking(this.client);
   final SupabaseClient client;
@@ -168,6 +187,36 @@ class SupabaseMatchmaking implements MatchmakingGateway {
       timeout: Duration(seconds: (t['timeout_seconds'] as int? ?? 60)),
       status: TicketStatus.values.byName(t['status'] as String),
       matchId: t['match_id'] as String?,
+      matchedGame: _matchedGame(data['match']),
+    );
+  }
+
+  /// The formed match from a `status` response: exact seats (with team
+  /// assignment) plus the bridged online room ids once the server has
+  /// created the playable match. Null until the ticket is matched.
+  MatchedGame? _matchedGame(Object? raw) {
+    if (raw is! Map) return null;
+    final match = Map<String, dynamic>.from(raw);
+    return MatchedGame(
+      id: match['id'] as String,
+      mode: MatchMode.values.byName(match['mode'] as String),
+      seatCount: match['seat_count'] as int,
+      seats: [
+        for (final seat in match['seats'] as List)
+          MatchedSeat(
+            playerId: seat['user_id'] as String,
+            displayName:
+                seat['display_name'] as String? ??
+                (seat['is_ai'] == true ? 'AI' : 'Player'),
+            color: PlayerColor.values.byName(seat['color'] as String),
+            team: seat['team'] as int?,
+            isAi: seat['is_ai'] == true,
+            isFriendParty: seat['is_friend'] == true,
+          ),
+      ],
+      createdAt: DateTime.now(),
+      roomId: match['room_id'] as String?,
+      playMatchId: match['play_match_id'] as String?,
     );
   }
 

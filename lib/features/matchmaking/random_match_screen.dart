@@ -33,6 +33,7 @@ class RandomMatchScreen extends StatefulWidget {
     super.key,
     required this.gateway,
     required this.onStartMatch,
+    this.onStartOnlineMatch,
     this.partyFriendId,
     this.partyFriendName,
   });
@@ -42,6 +43,11 @@ class RandomMatchScreen extends StatefulWidget {
   /// plus the mode, so the caller can push GameScreen on the existing
   /// match-start path.
   final void Function(List<PlayerState> roster, MatchMode mode) onStartMatch;
+
+  /// Starts a bridged online match by room id (live matchmaking only).
+  /// When the matched game carries a room id and this is set, Start
+  /// opens the online RoomSession instead of the local preview.
+  final void Function(String roomId)? onStartOnlineMatch;
 
   /// Sathi party already formed (inviter + invited friend). When set, the
   /// search fills only the remaining requested HUMAN seats (SRS §4.5).
@@ -398,17 +404,25 @@ class _RandomMatchScreenState extends State<RandomMatchScreen> {
           const SizedBox(height: 16),
           FilledButton.icon(
             key: const ValueKey('start-match'),
-            onPressed: () =>
-                widget.onStartMatch(game.toPlayerStates(), game.mode),
+            onPressed: () {
+              final roomId = game.roomId;
+              if (roomId != null && widget.onStartOnlineMatch != null) {
+                widget.onStartOnlineMatch!(roomId);
+              } else {
+                widget.onStartMatch(game.toPlayerStates(), game.mode);
+              }
+            },
             icon: const Icon(Icons.play_arrow),
             label: const Text('Start Match'),
           ),
           const SizedBox(height: 12),
-          const Text(
-            'Local preview: this starts the matched seats on this device. '
-            'Online rooms start from the live matchmaking service once it is deployed.',
+          Text(
+            game.roomId != null
+                ? 'Online match: you play on this device, everyone else on theirs.'
+                : 'Local preview: this starts the matched seats on this device. '
+                      'Online rooms start from the live matchmaking service once it is deployed.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 13, color: navy),
+            style: const TextStyle(fontSize: 13, color: navy),
           ),
         ],
       ),

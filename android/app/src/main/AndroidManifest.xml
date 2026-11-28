@@ -39,6 +39,22 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="com.example.ludo_mobile" android:host="login-callback" />
             </intent-filter>
+            <!-- AT-05 invite links: ludogame://join/<CODE> -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="ludogame" android:host="join" />
+            </intent-filter>
+            <!-- AT-05 invite links: https://<host>/join/<CODE>. Verified
+                 App Links (autoVerify) need a real domain + assetlinks
+                 file — a G-TECH/G-BACKEND decision, not configured yet. -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:pathPrefix="/join/" />
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

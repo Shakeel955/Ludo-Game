@@ -11,13 +11,26 @@ import '../../app/ludo_app.dart'
 import '../game_board/board_view.dart' show gold, navy, playerColors;
 import '../../core/rules/match_state.dart';
 import '../../services/room_gateway.dart';
+import '../../services/pending_room_store.dart';
 import '../../services/result_ads.dart';
 import '../game_board/game_screen.dart';
 
 class PrivateRoomScreen extends StatefulWidget {
-  const PrivateRoomScreen({super.key, required this.rooms, this.resultAds});
+  const PrivateRoomScreen({
+    super.key,
+    required this.rooms,
+    this.resultAds,
+    this.initialCode,
+    this.onInitialCodeConsumed,
+  });
   final RoomGateway rooms;
   final ResultAds? resultAds;
+
+  /// AT-05: a pending invite code (from a deep link, kept across sign-in)
+  /// to prefill in the Join form. [onInitialCodeConsumed] fires once the
+  /// code has been prefilled so the caller can clear the pending store.
+  final String? initialCode;
+  final VoidCallback? onInitialCodeConsumed;
   @override
   State<PrivateRoomScreen> createState() => _PrivateRoomScreenState();
 }
@@ -31,6 +44,13 @@ class _PrivateRoomScreenState extends State<PrivateRoomScreen> {
   @override
   void initState() {
     super.initState();
+    final initial = normalizeRoomCode(widget.initialCode);
+    if (initial != null) {
+      code.text = initial;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.onInitialCodeConsumed?.call();
+      });
+    }
     restore();
   }
 
@@ -165,6 +185,7 @@ class _PrivateRoomScreenState extends State<PrivateRoomScreen> {
           ),
           const SizedBox(height: 16),
           TextField(
+            key: const ValueKey('room-code'),
             controller: code,
             textCapitalization: TextCapitalization.characters,
             autocorrect: false,

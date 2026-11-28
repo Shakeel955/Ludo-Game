@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show MissingPluginException;
 
 import '../services/local_match_store.dart';
+import '../services/pending_room_store.dart';
+import '../services/deep_link_source.dart';
 import '../services/account_gateway.dart';
 import '../features/auth/account_screen.dart';
 import '../features/profile/profile_screen.dart';
@@ -34,7 +36,10 @@ class MainApp extends StatefulWidget {
     this.accounts = const UnavailableAccounts(),
     this.profiles,
     this.rooms,
+    this.matchmaking,
     this.resultAds,
+    this.pendingRooms,
+    this.deepLinks,
   });
   final int Function(int upperBound)? nextInt;
   final int Function()? rollDice;
@@ -43,7 +48,14 @@ class MainApp extends StatefulWidget {
   final AccountGateway accounts;
   final ProfileGateway? profiles;
   final RoomGateway? rooms;
+  final MatchmakingGateway? matchmaking;
   final ResultAds? resultAds;
+
+  /// AT-05: pending invite-code store and deep-link source. Both are
+  /// optional so tests can inject fakes; production passes an
+  /// [AppLinksSource] from `main.dart` (no source = no link listening).
+  final PendingRoomStore? pendingRooms;
+  final DeepLinkSource? deepLinks;
   @override
   State<MainApp> createState() => _MainAppState();
 }
@@ -59,14 +71,39 @@ class _MainAppState extends State<MainApp> {
       (widget.accounts is SupabaseAccounts
           ? SupabaseProfiles((widget.accounts as SupabaseAccounts).client)
           : null);
+
+  /// Random matchmaking transport: the live Supabase gateway when
+  /// Supabase env is configured, otherwise the local/dev gateway
+  /// (see selectMatchmakingGateway). Cached per signed-in user so an
+  /// in-flight search survives rebuilds; recreated on account switch.
+  MatchmakingGateway? _matchmakingGateway;
+  String? _matchmakingUserId;
+  MatchmakingGateway get matchmaking {
+    if (widget.matchmaking != null) return widget.matchmaking!;
+    final userId = widget.accounts.userId;
+    if (_matchmakingGateway == null || _matchmakingUserId != userId) {
+      _matchmakingUserId = userId;
+      _matchmakingGateway = selectMatchmakingGateway(widget.accounts);
+    }
+    return _matchmakingGateway!;
+  }
   final Random random = Random.secure();
   late final store = widget.snapshotStore ?? LocalMatchStore();
+  late final pendingRooms = widget.pendingRooms ?? PendingRoomStore();
   final saved = ValueNotifier<MatchState?>(null);
   late final Future<void> storageReady;
   bool storageAvailable = true;
   PlayerProfile? publicProfile;
+
+  /// AT-05: invite code waiting to prefill the Join form. Loaded from
+  /// [pendingRooms] at startup and set when a join deep link arrives;
+  /// cleared once the Join form has consumed it.
+  String? pendingRoomCode;
+  String? _lastDeepLink;
+  DateTime? _lastDeepLinkAt;
   final navigator = GlobalKey<NavigatorState>();
   StreamSubscription<bool>? accountChanges;
+  StreamSubscription<Uri>? deepLinkSub;
   @override
   void initState() {
     super.initState();
@@ -77,14 +114,70 @@ class _MainAppState extends State<MainApp> {
       if (recovery) navigator.currentState?.pushNamed('/password-update');
       setState(() {});
     });
+    unawaited(_loadPendingRoom());
+    final deepLinks = widget.deepLinks;
+    if (deepLinks != null) {
+      deepLinkSub = deepLinks.links.listen(
+        _handleDeepLink,
+        onError: (_) {},
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final initial = await deepLinks.initialLink();
+        if (initial != null) _handleDeepLink(initial);
+      });
+    }
   }
 
   @override
   void dispose() {
     widget.resultAds?.dispose();
+    if (widget.matchmaking == null &&
+        _matchmakingGateway is LocalMatchmakingGateway) {
+      (_matchmakingGateway as LocalMatchmakingGateway).dispose();
+    }
     saved.dispose();
     accountChanges?.cancel();
+    deepLinkSub?.cancel();
     super.dispose();
+  }
+
+  Future<void> _loadPendingRoom() async {
+    final code = await pendingRooms.load();
+    if (mounted && code != null) setState(() => pendingRoomCode = code);
+  }
+
+  /// AT-05: an invite link (`ludogame://join/<CODE>` or
+  /// `https://…/join/<CODE>`) carries a room code. Signed-out players
+  /// have the code persisted and are sent to sign-in first (the
+  /// `/friends` auth gate), returning to the Join form prefilled after
+  /// auth; signed-in players go straight to the Join form prefilled.
+  /// Links without a valid six-character code are ignored.
+  void _handleDeepLink(Uri uri) {
+    final code = roomCodeFromLink(uri);
+    if (code == null || !mounted) return;
+    // app_links can deliver the cold-start link via both the initial
+    // link and the stream; ignore an immediate repeat of the same link.
+    final now = DateTime.now();
+    final lastAt = _lastDeepLinkAt;
+    if (uri.toString() == _lastDeepLink &&
+        lastAt != null &&
+        now.difference(lastAt) < const Duration(seconds: 2)) {
+      return;
+    }
+    _lastDeepLink = uri.toString();
+    _lastDeepLinkAt = now;
+    setState(() => pendingRoomCode = code);
+    if (widget.accounts.userId == null) {
+      unawaited(pendingRooms.save(code));
+    }
+    navigator.currentState?.pushNamed('/friends');
+  }
+
+  void _clearPendingRoom() {
+    if (pendingRoomCode != null && mounted) {
+      setState(() => pendingRoomCode = null);
+    }
+    unawaited(pendingRooms.clear());
   }
 
   Future<void> _load() async {
@@ -134,6 +227,40 @@ class _MainAppState extends State<MainApp> {
         ),
       ),
     );
+  }
+
+  /// Opens a bridged random-match room as an online game: the server
+  /// owns dice, rules and AI seats; this device only renders snapshots
+  /// and sends the local player's actions (same path as private rooms).
+  Future<void> _openOnlineMatch(BuildContext context, String roomId) async {
+    final gateway = rooms;
+    if (gateway == null) return;
+    try {
+      final snapshot = await gateway.get(roomId);
+      if (!context.mounted || snapshot.state == null) return;
+      final session = RoomSession(gateway, snapshot);
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          settings: const RouteSettings(name: '/online-game'),
+          builder: (_) => GameScreen(
+            initial: snapshot.state!,
+            newMatch: () => snapshot.state!,
+            rollDice: () => throw StateError('Online dice are server-only'),
+            online: session,
+            resultAds: widget.resultAds,
+          ),
+        ),
+      );
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not open the online match. Please retry.'),
+          ),
+        );
+      }
+    }
   }
 
   MatchState _create(List<PlayerState> players, MatchMode mode) =>
@@ -286,10 +413,18 @@ class _MainAppState extends State<MainApp> {
       ),
     ),
     routes: {
+      // AT-05: guests are sent to sign-in first and return here after
+      // auth; a pending invite code (deep link, kept in pendingRooms
+      // across sign-in) prefills the Join form and is then cleared.
       '/friends': (_) => widget.accounts.userId == null
           ? AccountScreen(accounts: widget.accounts, successRoute: '/friends')
           : rooms != null
-          ? PrivateRoomScreen(rooms: rooms!, resultAds: widget.resultAds)
+          ? PrivateRoomScreen(
+              rooms: rooms!,
+              resultAds: widget.resultAds,
+              initialCode: pendingRoomCode,
+              onInitialCodeConsumed: _clearPendingRoom,
+            )
           : const PageShell(
               title: 'With Friends',
               child: Padding(
@@ -301,17 +436,17 @@ class _MainAppState extends State<MainApp> {
             ),
       // FR-010/017/018 (UI-09): Random Match. Guests are sent to sign-in
       // first and return here after auth (FR-058 / AT-58, same pattern as
-      // With Friends). In dev the gateway is local — no live backend, no
-      // keys. A matched roster starts on the existing GameScreen path as
-      // a local preview; the live online start needs the deployed
-      // matchmaking function (see STATUS.md).
+      // With Friends). The gateway is the live Supabase one when Supabase
+      // env is configured, otherwise local/dev (selectMatchmakingGateway).
+      // A live match is bridged server-side into an online room and
+      // starts via GameScreen(online: RoomSession); a local match starts
+      // on the existing GameScreen path as an on-device preview.
       '/random': (context) => widget.accounts.userId == null
           ? AccountScreen(accounts: widget.accounts, successRoute: '/random')
           : RandomMatchScreen(
-              gateway: LocalMatchmakingGateway(
-                userId: widget.accounts.userId!,
-                displayName: widget.accounts.displayName ?? 'Player',
-              ),
+              gateway: matchmaking,
+              onStartOnlineMatch: (roomId) =>
+                  _openOnlineMatch(context, roomId),
               onStartMatch: (roster, mode) {
                 Navigator.push(
                   context,
