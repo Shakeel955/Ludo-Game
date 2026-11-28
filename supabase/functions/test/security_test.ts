@@ -101,7 +101,9 @@ Deno.test('Moderator cannot read revenue/settings or invoke dice/token mutation'
   const original=globalThis.fetch;
   let writes=0;
   globalThis.fetch=async(url,options)=>{
-    if(options?.method==='POST')writes++;
+    // Denied-attempt audit writes (ADM-FR-022) are expected on 403s;
+    // they are not business writes.
+    if(options?.method==='POST'&&!String(url).includes('admin_log_denied'))writes++;
     return String(url).endsWith('/auth/v1/user')?json({id:user}):json([{role:'moderator'}]);
   };
   try{
@@ -115,7 +117,7 @@ Deno.test('Moderator cannot change roles; owner sanction validates before any wr
   const original=globalThis.fetch;
   let writes=0;
   globalThis.fetch=async(url,options)=>{
-    if(options?.method==='POST')writes++;
+    if(options?.method==='POST'&&!String(url).includes('admin_log_denied'))writes++;
     const path=String(url);
     if(path.endsWith('/auth/v1/user'))return json({id:user});
     if(path.includes('/admin_accounts?'))return json([{role:'moderator'}]);
@@ -124,15 +126,19 @@ Deno.test('Moderator cannot change roles; owner sanction validates before any wr
   try{
     // Moderators cannot touch roles at all.
     assert((await admin(request({operation:'changeRole',id:other,role:'moderator',
-      reason:'review',actionId:id,expectedVersion:0}))).status===403);
+      reason:'review',actionId:id,expectedVersion:0,password:'fixture-password'}))).status===403);
     // An invalid sanction action is rejected before the RPC is called.
     const bad=await admin(request({operation:'sanction',id:other,action:'ban',
-      reason:'review',actionId:id}));
+      reason:'review',actionId:id,expectedVersion:0}));
     assert(bad.status===400);
     // A suspension without a duration is rejected before any write.
     const noDuration=await admin(request({operation:'sanction',id:other,
-      action:'suspension',reason:'review',actionId:id}));
+      action:'suspension',reason:'review',actionId:id,expectedVersion:0}));
     assert(noDuration.status===400);
+    // A sanction without an expected version is rejected (ADM-FR-023).
+    const noVersion=await admin(request({operation:'sanction',id:other,
+      action:'warning',reason:'review',actionId:id}));
+    assert(noVersion.status===400);
     assert(writes===0);
   }finally{globalThis.fetch=original;}
 });
@@ -141,30 +147,39 @@ Deno.test('Owner sanction and role change reach the RPCs with idempotency keys',
   const calls: unknown[]=[];
   globalThis.fetch=async(url,options)=>{
     const path=String(url);
-    if(path.endsWith('/auth/v1/user'))return json({id:user});
+    if(path.endsWith('/auth/v1/user'))return json({id:user,email:'owner@fixture.test'});
+    // Reauthentication (ADM-FR-003/021): the fixture password signs in
+    // as the same owner; anything else is rejected by Auth.
+    if(path.includes('/auth/v1/token')){
+      const payload=JSON.parse(String(options?.body??'{}'));
+      return payload.password==='fixture-password'?json({user:{id:user}}):json({message:'invalid'},400);
+    }
     if(path.includes('/admin_accounts?'))return json([{role:'owner_admin'}]);
     if(options?.method==='POST'){calls.push(JSON.parse(String(options.body)));return json({sanction:'warning'});}
     return json([]);
   };
   try{
     const sanctioned=await admin(request({operation:'sanction',id:other,action:'warning',
-      reason:'first warning',actionId:id}));
+      reason:'first warning',actionId:id,expectedVersion:0}));
     assert(sanctioned.status===200);
     const changed=await admin(request({operation:'changeRole',id:other,role:'moderator',
-      reason:'new moderator',actionId:id,expectedVersion:2}));
+      reason:'new moderator',actionId:id,expectedVersion:2,password:'fixture-password'}));
     assert(changed.status===200);
     assert(calls.length===2);
     assert((calls[0] as Record<string, unknown>).p_action==='warning');
     assert((calls[0] as Record<string, unknown>).p_action_id===id);
+    assert((calls[0] as Record<string, unknown>).p_expected===0);
     assert((calls[1] as Record<string, unknown>).p_role==='moderator');
     assert((calls[1] as Record<string, unknown>).p_expected===2);
+    // The reauth password never reaches the RPC payload.
+    assert(!('password' in (calls[1] as Record<string, unknown>)));
   }finally{globalThis.fetch=original;}
 });
 Deno.test('Owner also has no Admin route to modify gameplay or revenue records',async()=>{
   const original=globalThis.fetch;
   let writes=0;
   globalThis.fetch=async(url,options)=>{
-    if(options?.method==='POST')writes++;
+    if(options?.method==='POST'&&!String(url).includes('admin_log_denied'))writes++;
     return String(url).endsWith('/auth/v1/user')?json({id:user}):json([{role:'owner_admin'}]);
   };
   try{
@@ -239,6 +254,7 @@ Deno.test('Online room lifecycle end to end: create, join, start, roll, move, re
       }
       if(path.includes('/rest/v1/profiles?'))return json(profiles);
       if(path.includes('/rest/v1/profile_photos?'))return json([]);
+      if(path.includes('/rest/v1/player_sanctions?'))return json([]);
       throw Error(`Unexpected request: ${path}`);
     };
     const req=(data: unknown,token:'token-a'|'token-b')=>new Request('http://localhost/function',{
@@ -307,6 +323,7 @@ Deno.test('Voice tokens are server-signed, room-scoped, audio-only and apply blo
     if(path.includes('/matches?'))return json([{id,room_id:other,state:{phase:'rolling',forfeitRanks:{}}}]);
     if(path.includes('/room_members?'))return json([{color:'red',disconnected_at:null}]);
     if(path.includes('/player_blocks?'))return json([{blocker_id:other,blocked_id:user}]);
+    if(path.includes('/player_sanctions?'))return json([]);
     throw Error(`Unexpected request: ${path}`);
   };
   try{
@@ -533,7 +550,8 @@ Deno.test('AT-ADM-09/15 action ids and expected versions reach the RPCs unchange
   let staleRole = false;
   globalThis.fetch = async (url, options) => {
     const path = String(url);
-    if (path.endsWith('/auth/v1/user')) return json({id:user});
+    if (path.endsWith('/auth/v1/user')) return json({id:user,email:'owner@fixture.test'});
+    if (path.includes('/auth/v1/token')) return json({user:{id:user}});
     if (path.includes('/admin_accounts?')) return json([{role:'owner_admin'}]);
     if (options?.method === 'POST') {
       calls.push({path, body: JSON.parse(String(options.body)) as Record<string,unknown>});
@@ -545,16 +563,16 @@ Deno.test('AT-ADM-09/15 action ids and expected versions reach the RPCs unchange
   try {
     const review = await admin(request({operation:'reviewReport',id,actionId:id,expectedVersion:7,decision:'resolved',reason:'reviewed evidence'}));
     assert(review.status === 200);
-    const sanction = await admin(request({operation:'sanction',id:other,action:'warning',reason:'first warning',actionId:id}));
+    const sanction = await admin(request({operation:'sanction',id:other,action:'warning',reason:'first warning',actionId:id,expectedVersion:3}));
     assert(sanction.status === 200);
-    const role = await admin(request({operation:'changeRole',id:other,role:'moderator',reason:'new moderator',actionId:id,expectedVersion:2}));
+    const role = await admin(request({operation:'changeRole',id:other,role:'moderator',reason:'new moderator',actionId:id,expectedVersion:2,password:'fixture-password'}));
     assert(role.status === 200);
     assert(calls.length === 3);
     assert(calls[0].body.p_action === id && calls[0].body.p_expected === 7);
-    assert(calls[1].body.p_action_id === id);
-    assert(calls[2].body.p_action === id && calls[2].body.p_expected === 2);
+    assert(calls[1].body.p_action_id === id && calls[1].body.p_expected === 3);
+    assert(calls[2].body.p_action_id === id && calls[2].body.p_expected === 2);
     staleRole = true;
-    const conflict = await admin(request({operation:'changeRole',id:other,role:'moderator',reason:'retry with stale version',actionId:id,expectedVersion:2}));
+    const conflict = await admin(request({operation:'changeRole',id:other,role:'moderator',reason:'retry with stale version',actionId:id,expectedVersion:2,password:'fixture-password'}));
     assert(conflict.status === 409);
     assert((await conflict.json()).code === 'STALE_ROLE');
   } finally { globalThis.fetch = original; }
@@ -580,7 +598,7 @@ Deno.test('AT-ADM-20 audit rows carry actor/action/target/reason/time and cannot
     const row = data.rows[0];
     for (const key of ['actor_id','action','target','reason','occurred_at']) assert(key in row);
     assert(urls.some((u) => u.includes('/admin_audit?') && u.includes(`actor_id=eq.${user}`)));
-    assert(urls.some((u) => u.includes('select=actor_id,action,target,reason,occurred_at')));
+    assert(urls.some((u) => u.includes('select=actor_id,action,target,reason,outcome,occurred_at')));
     // No audit-mutation operation exists for either role.
     for (const operation of ['deleteAudit','editAudit','updateAudit','clearAudit']) {
       assert((await admin(request({operation,id}))).status === 403);
