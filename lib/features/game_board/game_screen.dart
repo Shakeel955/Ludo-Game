@@ -1125,35 +1125,41 @@ class _GameScreenState extends State<GameScreen>
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     // NO SCROLLING in gameplay (owner requirement): the
-                    // whole match fits one screen. The board takes the
-                    // leftover height (shrinking on short screens), the
-                    // player rows scale down only if they must, short
-                    // controls (chips/banners) sit in a bounded slot,
-                    // and the tall Pass-to handoff card overlays the
-                    // board centre — no token tap is possible during a
-                    // handoff, so the overlay blocks nothing. The
-                    // Results screen keeps its own scroll (not gameplay).
+                    // whole match fits one screen. The player rows take
+                    // only their intrinsic height (scaling down only if
+                    // they must), the board takes ALL leftover height
+                    // (shrinking on short screens only), and controls —
+                    // including the Pass-to handoff card — sit in a
+                    // bounded slot BELOW the board so the board is never
+                    // covered. The Results screen keeps its own scroll
+                    // (not gameplay).
                     final boardVersion = state.version;
                     final shortHeight = constraints.maxHeight < 560;
                     final isHandoff =
                         state.phase == TurnPhase.turnComplete;
+                    // Rows take their intrinsic height, capped so large
+                    // text scales shrink the row (FittedBox) instead of
+                    // starving the board of height.
                     Widget fittedRow(List<PlayerColor> colors) =>
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: SizedBox(
-                            width: constraints.maxWidth - 32,
-                            child: _playerRow(
-                              colors,
-                              showRollHint: shortHeight,
-                              shortHeight: shortHeight,
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: shortHeight ? 84 : 112,
+                          ),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: SizedBox(
+                              width: constraints.maxWidth - 32,
+                              child: _playerRow(
+                                colors,
+                                showRollHint: shortHeight,
+                                shortHeight: shortHeight,
+                              ),
                             ),
                           ),
                         );
-                    return Stack(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                          child: Column(
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Text(
@@ -1181,13 +1187,10 @@ class _GameScreenState extends State<GameScreen>
                                 ),
                               ),
                               const SizedBox(height: 6),
-                              Flexible(
-                                fit: FlexFit.loose,
-                                child: fittedRow([
-                                  PlayerColor.red,
-                                  PlayerColor.green,
-                                ]),
-                              ),
+                              fittedRow([
+                                PlayerColor.red,
+                                PlayerColor.green,
+                              ]),
                               const SizedBox(height: 4),
                               Expanded(
                                 child: Stack(
@@ -1244,21 +1247,24 @@ class _GameScreenState extends State<GameScreen>
                                 ),
                               ),
                               const SizedBox(height: 4),
-                              Flexible(
-                                fit: FlexFit.loose,
-                                child: fittedRow([
-                                  PlayerColor.blue,
-                                  PlayerColor.yellow,
-                                ]),
-                              ),
-                              // Short controls only (held-pass banner,
-                              // pills, pending-number chips) in a bounded
-                              // slot; the handoff card overlays instead.
-                              if (_controlsHasContent && !isHandoff) ...[
+                              fittedRow([
+                                PlayerColor.blue,
+                                PlayerColor.yellow,
+                              ]),
+                              // Controls (pills, pending-number chips and
+                              // the Pass-to handoff card) sit BELOW the
+                              // board in a bounded slot, so the board stays
+                              // fully visible. The handoff card is taller,
+                              // so it gets a taller bound; the board above
+                              // shrinks slightly to make room instead of
+                              // being covered.
+                              if (_controlsHasContent) ...[
                                 const SizedBox(height: 8),
                                 ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxHeight: 150,
+                                  constraints: BoxConstraints(
+                                    maxHeight: isHandoff
+                                        ? (shortHeight ? 230 : 320)
+                                        : 150,
                                   ),
                                   child: FittedBox(
                                     fit: BoxFit.scaleDown,
@@ -1274,29 +1280,7 @@ class _GameScreenState extends State<GameScreen>
                                 ),
                               ],
                             ],
-                          ),
-                        ),
-                        if (isHandoff)
-                          Positioned.fill(
-                            child: Center(
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 448,
-                                    ),
-                                    child: LudogameCard(
-                                      padding: const EdgeInsets.all(16),
-                                      child: _controls(),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
+                      ),
                     );
                   },
                 ),
@@ -1530,12 +1514,14 @@ class _GameScreenState extends State<GameScreen>
           ),
         ),
         onPressed: dieAction,
-        child: dieFace == 0
-            ? const Icon(Icons.casino_outlined, size: 38)
-            : CustomPaint(
-                size: const Size(52, 52),
-                painter: _DiePips(dieFace),
-              ),
+        // Always the premium dice face — before the first roll the die
+        // shows its blank glossy face (no pips yet) on the same gradient
+        // container, never a small outline icon, so it reads as a real
+        // die waiting to be tapped.
+        child: CustomPaint(
+          size: const Size(52, 52),
+          painter: _DiePips(dieFace),
+        ),
       ),
     );
     // Tumble: wobble + shake + bounce while the face cycles; landing pop
