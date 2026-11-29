@@ -72,10 +72,12 @@ void main() {
     if (tall) {
       // Tall viewports: the board must fill the pane width (the tiny
       // ~1/3-width board in the owner's screenshots must fail here).
+      // Maximum-board layout (owner 2026-11-29, competitor screenshot:
+      // "extra space ni chori hui koi"): at least 95% of pane width.
       expect(
         board.width,
-        greaterThanOrEqualTo(pane * 0.8),
-        reason: 'board must be at least 80% of the pane width',
+        greaterThanOrEqualTo(pane * 0.95),
+        reason: 'board must be at least 95% of the pane width',
       );
     } else {
       // Short viewports: the board is bounded by height, but it must
@@ -105,6 +107,67 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // Maximum-board sizes (owner 2026-11-29): exact board px per screen
+  // size, locked so the board can never silently shrink again. Width-
+  // limited sizes use pane-8 (4dp side padding each side); short
+  // sizes are height-limited by the fixed header/rows/controls.
+  for (final (size, expected) in [
+    (const Size(360, 640), 350.0), // was 321 before this change
+    (const Size(390, 844), 382.0), // was 358
+    (const Size(320, 568), 278.0), // height-limited (was 249)
+    (const Size(480, 900), 472.0), // was 448
+    (const Size(800, 600), 310.0), // Chrome landscape, height-limited
+  ]) {
+    testWidgets('Maximum board size at $size', (tester) async {
+      await pumpGame(tester, size: size);
+      expect(find.byType(Scrollable), findsNothing);
+      final board = tester.getRect(find.byKey(const ValueKey('ludo-board')));
+      final pane = paneWidth(tester);
+      // ignore: avoid_print
+      print(
+        'MAX-BOARD ${size.width}x${size.height}: ${board.width}x'
+        '${board.height} (${((board.width / pane) * 100).toStringAsFixed(1)}% of pane)',
+      );
+      expect(board.width, closeTo(board.height, 1));
+      expect(
+        board.width,
+        greaterThanOrEqualTo(expected - 1),
+        reason: 'board must stay at maximum size for $size',
+      );
+      expect(board.bottom, lessThanOrEqualTo(size.height + 1));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('Board size identical across turn change at 320x568', (
+    tester,
+  ) async {
+    final base = LudoRules.start(startingSeat: 0);
+    await pumpGame(tester, size: const Size(320, 568), fixture: base);
+    final before = tester.getRect(find.byKey(const ValueKey('ludo-board')));
+    await tester.pumpWidget(const SizedBox());
+    final fixture = base.copyWith(
+      activeSeat: 1,
+      phase: TurnPhase.turnComplete,
+      message: 'No legal movement remains. Unusable numbers discarded.',
+    );
+    await pumpGame(tester, size: const Size(320, 568), fixture: fixture);
+    expect(find.byKey(const ValueKey('handoff-card')), findsNothing);
+    expect(find.byType(Scrollable), findsNothing);
+    final board = tester.getRect(find.byKey(const ValueKey('ludo-board')));
+    // ignore: avoid_print
+    print(
+      'FIXED-LAYOUT 320x568: rolling ${before.width}x${before.height}; '
+      'turnComplete ${board.width}x${board.height}',
+    );
+    expect(board.width, closeTo(before.width, 0.5));
+    expect(board.height, closeTo(before.height, 0.5));
+    expect(board.top, closeTo(before.top, 0.5));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Large board at 320dp width, 2.0 text scale', (tester) async {
     await pumpGame(tester, size: const Size(320, 640), textScale: 2.0);
     expectOneScreen(tester, tall: true);
@@ -126,15 +189,23 @@ void main() {
   ) async {
     await pumpGame(tester, size: const Size(390, 844));
     // Before the first roll (lastRoll == 0) the die must still be the
-    // glossy premium die — no casino outline icon anywhere.
+    // glossy premium die showing a muted 6 — never blank (owner
+    // screenshot 2026-11-29: blank white square) and never a casino
+    // outline icon.
     expect(find.byIcon(Icons.casino_outlined), findsNothing);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('roll-die')),
-        matching: find.byType(CustomPaint),
-      ),
-      findsWidgets,
-    );
+    final paint = tester
+        .widgetList<CustomPaint>(
+          find.descendant(
+            of: find.byKey(const ValueKey('roll-die')),
+            matching: find.byType(CustomPaint),
+          ),
+        )
+        .firstWhere(
+          (p) => p.painter.runtimeType.toString().contains('DiePips'),
+        );
+    final painter = paint.painter as dynamic;
+    expect(painter.value, 6, reason: 'idle die shows face 6 pips');
+    expect(painter.muted, isTrue, reason: 'idle 6 is muted placeholder');
     final die = tester.getSize(find.byKey(const ValueKey('roll-die')));
     expect(die.width, 64);
     expect(die.height, 64);

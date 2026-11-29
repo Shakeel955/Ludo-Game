@@ -33,18 +33,42 @@ import 'board_view.dart';
 /// path ([_startTumble]); the roll itself is applied immediately, so the
 /// tumble never delays the game, but the AI turn waits for the tumble and
 /// a short reading pause before its next step (see [_scheduleAi]).
+/// Pip centres (in 0..1 face coordinates) for a dice face 1–6. Returns an
+/// empty list for 0 or any out-of-range value. Kept top-level so tests can
+/// verify every face renders the correct number of pips.
+List<Offset> diePipPoints(int value) => <Offset>[
+  if (value.isOdd) const Offset(.5, .5),
+  if (value >= 2) ...[const Offset(.22, .22), const Offset(.78, .78)],
+  if (value >= 4) ...[const Offset(.78, .22), const Offset(.22, .78)],
+  if (value == 6) ...[const Offset(.22, .5), const Offset(.78, .5)],
+];
+
+/// Face shown before the first roll (and whenever no roll is in play).
+/// The die must always read as a real die ready to tap — never a blank
+/// square — so the idle state shows a full 6 in a muted tone instead of
+/// the old pip-less `_DiePips(0)`.
+const int idleDieFace = 6;
+
+/// True when [rolledFace] is not a real rolled face (idle / not rolled).
+bool dieIsIdle(int rolledFace) => rolledFace < 1 || rolledFace > 6;
+
+/// Face to paint for [rolledFace]: the rolled face itself, or
+/// [idleDieFace] (painted muted) while idle.
+int dieDisplayFace(int rolledFace) =>
+    dieIsIdle(rolledFace) ? idleDieFace : rolledFace;
+
 class _DiePips extends CustomPainter {
-  const _DiePips(this.value);
+  const _DiePips(this.value, {this.muted = false});
   final int value;
+
+  /// Idle placeholder styling: pips in a softer grey-navy so the face
+  /// reads as "ready to roll" rather than a rolled result.
+  final bool muted;
   @override
   void paint(Canvas canvas, Size size) {
-    final points = <Offset>[
-      if (value.isOdd) const Offset(.5, .5),
-      if (value >= 2) ...[const Offset(.22, .22), const Offset(.78, .78)],
-      if (value >= 4) ...[const Offset(.78, .22), const Offset(.22, .78)],
-      if (value == 6) ...[const Offset(.22, .5), const Offset(.78, .5)],
-    ];
+    final points = diePipPoints(value);
     final radius = size.width * .135;
+    final pipColor = muted ? const Color(0xFF64748F) : navy;
     for (final point in points) {
       final center = Offset(point.dx * size.width, point.dy * size.height);
       // Soft drop shadow under each pip, so the face reads as a real die.
@@ -53,7 +77,7 @@ class _DiePips extends CustomPainter {
         radius,
         Paint()..color = const Color(0x33040C1C),
       );
-      canvas.drawCircle(center, radius, Paint()..color = navy);
+      canvas.drawCircle(center, radius, Paint()..color = pipColor);
       // Tiny specular highlight, top-left of each pip.
       canvas.drawCircle(
         center + Offset(-radius * .35, -radius * .35),
@@ -64,7 +88,8 @@ class _DiePips extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DiePips oldDelegate) => oldDelegate.value != value;
+  bool shouldRepaint(_DiePips oldDelegate) =>
+      oldDelegate.value != value || oldDelegate.muted != muted;
 }
 
 class GameScreen extends StatefulWidget {
@@ -1204,13 +1229,21 @@ class _GameScreenState extends State<GameScreen>
                     // a FIXED height, never intrinsic height, so the
                     // board below can never resize when the turn
                     // changes or row text changes.
+                    // MAXIMUM board (owner 2026-11-29: competitor board
+                    // fills the screen, "extra space ni chori hui koi"):
+                    // side padding is only 4dp and the header/gaps are
+                    // trimmed so the board reaches ~97% of the pane
+                    // width, while the player rows, 64dp die and
+                    // controls keep their fixed heights (readability and
+                    // the one-fixed-size guarantee are unchanged).
+                    const sidePad = 4.0;
                     Widget fittedRow(List<PlayerColor> colors) =>
                         SizedBox(
                           height: shortHeight ? 60 : 86,
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: SizedBox(
-                              width: constraints.maxWidth - 32,
+                              width: constraints.maxWidth - sidePad * 2,
                               child: _playerRow(
                                 colors,
                                 showRollHint: shortHeight,
@@ -1220,14 +1253,19 @@ class _GameScreenState extends State<GameScreen>
                           ),
                         );
                     return Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      padding: const EdgeInsets.fromLTRB(
+                        sidePad,
+                        4,
+                        sidePad,
+                        4,
+                      ),
                       child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               // Fixed-height header: text scale must never
                               // change the board size below.
                               SizedBox(
-                                height: 20,
+                                height: 16,
                                 child: FittedBox(
                                   fit: BoxFit.scaleDown,
                                   child: Text(
@@ -1250,7 +1288,7 @@ class _GameScreenState extends State<GameScreen>
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 2),
                               Center(
                                 child: Container(
                                   height: 3,
@@ -1258,12 +1296,12 @@ class _GameScreenState extends State<GameScreen>
                                   color: gold,
                                 ),
                               ),
-                              const SizedBox(height: 6),
+                              const SizedBox(height: 3),
                               fittedRow([
                                 PlayerColor.red,
                                 PlayerColor.green,
                               ]),
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 2),
                               Expanded(
                                 child: Stack(
                                   children: [
@@ -1318,7 +1356,7 @@ class _GameScreenState extends State<GameScreen>
                                   ],
                                 ),
                               ),
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 2),
                               fittedRow([
                                 PlayerColor.blue,
                                 PlayerColor.yellow,
@@ -1330,14 +1368,14 @@ class _GameScreenState extends State<GameScreen>
                               // disappear. There is NO Pass-to card
                               // (owner requirement): turn change shows
                               // only in the player rows and die.
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 4),
                               SizedBox(
                                 height: shortHeight ? 48 : 58,
                                 child: FittedBox(
                                   fit: BoxFit.scaleDown,
                                   alignment: Alignment.topCenter,
                                   child: SizedBox(
-                                    width: constraints.maxWidth - 32,
+                                    width: constraints.maxWidth - sidePad * 2,
                                     child: _controls(),
                                   ),
                                 ),
@@ -1415,7 +1453,9 @@ class _GameScreenState extends State<GameScreen>
     // side, so the identity may take at most the half-row minus the die,
     // the 8dp gap and slack. The identity floor is low (48) and the name
     // ellipsises, so narrow (320dp) rows fit without overflow.
-    final maxIdentityWidth = compactSeats ? (paneWidth - 44) / 2 - 76 : 112.0;
+    // 20 = 8dp total side padding (4+4, maximum-board layout) + the
+    // 12dp gap between the two seats in a compact row.
+    final maxIdentityWidth = compactSeats ? (paneWidth - 20) / 2 - 76 : 112.0;
     final isLocal = widget.online?.localColor == player.color;
     final scaledIdentity = MediaQuery.textScalerOf(context).scale(66);
     final identityWidth = isLocal
@@ -1577,13 +1617,17 @@ class _GameScreenState extends State<GameScreen>
           ),
         ),
         onPressed: dieAction,
-        // Always the premium dice face — before the first roll the die
-        // shows its blank glossy face (no pips yet) on the same gradient
-        // container, never a small outline icon, so it reads as a real
-        // die waiting to be tapped.
+        // Always a real premium dice face — before the first roll the die
+        // shows a muted 6 (see [idleDieFace]) on the same glossy gradient
+        // container, never a blank square and never a small outline icon,
+        // so it reads at a glance as a die ready to tap. A rolled face
+        // paints full-strength navy pips.
         child: CustomPaint(
           size: const Size(52, 52),
-          painter: _DiePips(dieFace),
+          painter: _DiePips(
+            dieDisplayFace(dieFace),
+            muted: dieIsIdle(dieFace),
+          ),
         ),
       ),
     );
@@ -1783,7 +1827,7 @@ class _GameScreenState extends State<GameScreen>
             ),
           );
     if (isLocal) {
-      final localWidth = compactSeats ? min(152.0, (paneWidth - 44) / 2) : 152.0;
+      final localWidth = compactSeats ? min(152.0, (paneWidth - 20) / 2) : 152.0;
       return Column(crossAxisAlignment:bottom ? CrossAxisAlignment.end : CrossAxisAlignment.start,children:[
         SizedBox(width:localWidth,child:Stack(clipBehavior:Clip.none,children:[
           SizedBox(width:124,child:identity),
