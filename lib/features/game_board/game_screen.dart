@@ -17,6 +17,7 @@ import '../../core/rules/ludo_ai.dart';
 import '../../services/room_gateway.dart';
 import '../../services/result_ads.dart';
 import '../../services/game_feedback.dart';
+import '../../services/settings_store.dart';
 import '../../services/match_communication.dart';
 import '../../services/social_session.dart';
 import 'match_chat_sheet.dart';
@@ -111,6 +112,8 @@ class GameScreen extends StatefulWidget {
     this.resultAds,
     this.social,
     this.feedback,
+    this.computer = false,
+    this.settingsStore,
   });
   final MatchState initial;
   final MatchState Function() newMatch;
@@ -132,10 +135,23 @@ class GameScreen extends StatefulWidget {
   final SocialSession? social;
 
   /// Settings-driven feedback (FR-043). When null the screen creates its
-  /// own [GameFeedback] and loads the saved settings, so the construction
-  /// sites in `ludo_app.dart` need no change. Tests inject a recording
-  /// instance instead.
+  /// own [GameFeedback] backed by [settingsStore] (the real saved
+  /// settings by default) and loads them, so the construction sites in
+  /// `ludo_app.dart` need no change. Tests inject a recording instance
+  /// instead.
   final GameFeedback? feedback;
+
+  /// True for Vs Computer games (offline Individual with AI seats): the
+  /// mode header then reads "VS COMPUTER • INDIVIDUAL" instead of
+  /// "SAME PHONE • INDIVIDUAL". Same Phone and online games leave this
+  /// false. Sathi is always four humans, so it never applies there.
+  final bool computer;
+
+  /// Where the screen-owned [GameFeedback] reads the saved Settings
+  /// (FR-043). Null uses the real [SettingsStore]; tests pass one backed
+  /// by in-memory storage to prove saved settings reach the game
+  /// without injecting a [GameFeedback] itself.
+  final SettingsStore? settingsStore;
   @override
   State<GameScreen> createState() => _GameScreenState();
 }
@@ -236,6 +252,11 @@ class _GameScreenState extends State<GameScreen>
   /// [initState] so the toggles take effect for this match.
   late final GameFeedback _feedback;
 
+  /// True when this screen created [_feedback] itself (production): only
+  /// then are the saved settings (re)loaded here — an injected feedback
+  /// keeps the settings its caller set.
+  bool get _ownsFeedback => widget.feedback == null;
+
   /// The token currently hopping along its path, if any. Purely visual:
   /// the state is already committed when this is set, so it never blocks
   /// input; cleared when the hop finishes.
@@ -260,7 +281,10 @@ class _GameScreenState extends State<GameScreen>
     if (widget.feedback != null) {
       _feedback = widget.feedback!;
     } else {
-      _feedback = GameFeedback();
+      // Production wiring (FR-043): the screen-owned feedback reads the
+      // real saved Settings, so the toggles actually reach the game
+      // instead of silently falling back to defaults.
+      _feedback = GameFeedback(store: widget.settingsStore ?? SettingsStore());
       _loadFeedback();
     }
     _social?.micAllowed = _feedback.microphoneAllowed;
@@ -318,10 +342,32 @@ class _GameScreenState extends State<GameScreen>
     }
     _suspended = lifecycle != AppLifecycleState.resumed;
     if (_suspended) {
+      // Nothing may fire while suspended: cancel every presentation
+      // timer, and apply a held instant pass right away so the pass is
+      // saved with the match instead of living only in memory (where
+      // process death would lose the roll). The finisher die hold is
+      // purely visual, so it is simply dropped.
+      if (_heldNext != null) _applyHeldPass();
       _aiTimer?.cancel();
       _aiTimer = null;
+      _aiNoMoveTimer?.cancel();
+      _aiNoMoveTimer = null;
+      _aiNoMove = false;
+      _rollGuardTimer?.cancel();
+      _rollGuardTimer = null;
+      _rollGuard = false;
+      _dieHoldTimer?.cancel();
+      _dieHoldTimer = null;
+      _dieHoldColor = null;
+      _stopTumble();
     } else if (mounted) {
-      setState(() {});
+      // Back in the foreground: pick up any Settings changed while the
+      // game was away, then repaint (which also reschedules the AI).
+      if (_ownsFeedback) {
+        _loadFeedback();
+      } else {
+        setState(() {});
+      }
     }
   }
 
@@ -770,13 +816,18 @@ class _GameScreenState extends State<GameScreen>
   }
 
   /// A tap on a board token (FR-032/070). The player chooses the order:
-  /// with more than one pending number waiting, a token only moves with
-  /// the number the player picked first (the pending-number chips) — a
-  /// tap never auto-spends the six (or any other number) for them. With
-  /// exactly one pending number there is nothing to choose, so that
-  /// number is already selected (see [_apply]) and a tap moves at once.
-  /// A token that cannot move with the chosen number does nothing — no
-  /// error, no popup.
+  /// with more than one pending number waiting, a token normally only
+  /// moves with the number the player picked first (the pending-number
+  /// chips) — a tap never auto-spends the six (or any other number) when
+  /// another pending number could also move that token. The one
+  /// exception: with no number picked yet, a token that is legal for
+  /// exactly ONE pending number has nothing to choose, so that number
+  /// is auto-selected and the token moves; a token legal for several
+  /// numbers shows a "pick a number first" hint instead of failing
+  /// silently. With exactly one pending number there is likewise
+  /// nothing to choose, so that number is already selected (see
+  /// [_apply]) and a tap moves at once. A token that cannot move with
+  /// the chosen number does nothing — no error, no popup.
   void _moveToken(PlayerColor color, int token, int version) {
     if (state.version != version ||
         state.phase != TurnPhase.movement ||
@@ -787,12 +838,34 @@ class _GameScreenState extends State<GameScreen>
     if (selectedRoll != null &&
         LudoRules.legalTokens(state, selectedRoll!).contains(token)) {
       rollId = selectedRoll;
+    } else if (selectedRoll == null) {
+      final candidates = [
+        for (final roll in state.pending)
+          if (LudoRules.legalTokens(state, roll.id).contains(token)) roll,
+      ];
+      if (candidates.length == 1) {
+        rollId = candidates.single.id;
+        setState(() => selectedRoll = rollId);
+      } else if (candidates.length > 1) {
+        _showPickNumberHint();
+        return;
+      }
     } else if (state.pending.length == 1 &&
         LudoRules.legalTokens(state, state.pending.single.id).contains(token)) {
       rollId = state.pending.single.id;
     }
     if (rollId == null) return;
     _move(token, version, rollId: rollId);
+  }
+
+  /// Tells the player why a glowing token did not move: several pending
+  /// numbers could move it, so a number must be picked first. Shown as
+  /// a banner above the number chips (not a SnackBar, which would cover
+  /// the very chips the player needs to tap next).
+  bool _pickNumberHint = false;
+
+  void _showPickNumberHint() {
+    setState(() => _pickNumberHint = true);
   }
 
   bool get _onlineAvailable =>
@@ -895,22 +968,6 @@ class _GameScreenState extends State<GameScreen>
     ]);
   }
 
-  /// Whether the controls card below the board has anything visible to
-  /// show. During a plain roll there is nothing — the die label and the
-  /// board carry the turn — so no empty card is rendered.
-  bool get _controlsHasContent {
-    if (state.phase == TurnPhase.turnComplete) return true;
-    final inMovement = state.phase == TurnPhase.movement;
-    return _aiNoMove ||
-        widget.online?.reconnecting == true ||
-        widget.online?.error != null ||
-        _social?.notice != null ||
-        state.movementOwner.color != state.active.color ||
-        (inMovement &&
-            (state.message.startsWith('Capture!') ||
-                state.message.startsWith('Token finished'))) ||
-        state.pending.length > 1;
-  }
 
   /// Tokens that can legally move with the chosen pending number
   /// (FR-032/070). The board grows and glows exactly these tokens; once
@@ -1002,6 +1059,11 @@ class _GameScreenState extends State<GameScreen>
       // tap on a glowing token moves it straight away.
       if (state.phase == TurnPhase.movement && state.pending.length == 1) {
         selectedRoll = state.pending.single.id;
+      }
+      // The pick-a-number hint only applies while several numbers wait
+      // with none picked.
+      if (selectedRoll != null || state.pending.length <= 1) {
+        _pickNumberHint = false;
       }
     });
     if (finisherColor != null && finisherHoldDuration != null) {
@@ -1135,16 +1197,16 @@ class _GameScreenState extends State<GameScreen>
                     // (not gameplay).
                     final boardVersion = state.version;
                     final shortHeight = constraints.maxHeight < 560;
-                    final isHandoff =
-                        state.phase == TurnPhase.turnComplete;
                     // Rows take their intrinsic height, capped so large
                     // text scales shrink the row (FittedBox) instead of
                     // starving the board of height.
+                    // FIXED layout (owner requirement): player rows take
+                    // a FIXED height, never intrinsic height, so the
+                    // board below can never resize when the turn
+                    // changes or row text changes.
                     Widget fittedRow(List<PlayerColor> colors) =>
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: shortHeight ? 84 : 112,
-                          ),
+                        SizedBox(
+                          height: shortHeight ? 60 : 86,
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: SizedBox(
@@ -1162,11 +1224,19 @@ class _GameScreenState extends State<GameScreen>
                       child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Text(
+                              // Fixed-height header: text scale must never
+                              // change the board size below.
+                              SizedBox(
+                                height: 20,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
                                 widget.online != null
                                     ? 'PRIVATE ROOM  •  ${state.mode == MatchMode.sathi ? 'SATHI 2V2' : 'INDIVIDUAL'}'
                                     : state.mode == MatchMode.sathi
                                     ? 'SAME PHONE  •  SATHI 2V2'
+                                    : widget.computer
+                                    ? 'VS COMPUTER  •  INDIVIDUAL'
                                     : 'SAME PHONE  •  INDIVIDUAL',
                                 textAlign: TextAlign.center,
                                 maxLines: 1,
@@ -1176,6 +1246,8 @@ class _GameScreenState extends State<GameScreen>
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
                                   letterSpacing: 1,
+                                ),
+                                  ),
                                 ),
                               ),
                               const SizedBox(height: 4),
@@ -1251,34 +1323,25 @@ class _GameScreenState extends State<GameScreen>
                                 PlayerColor.blue,
                                 PlayerColor.yellow,
                               ]),
-                              // Controls (pills, pending-number chips and
-                              // the Pass-to handoff card) sit BELOW the
-                              // board in a bounded slot, so the board stays
-                              // fully visible. The handoff card is taller,
-                              // so it gets a taller bound; the board above
-                              // shrinks slightly to make room instead of
-                              // being covered.
-                              if (_controlsHasContent) ...[
-                                const SizedBox(height: 8),
-                                ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxHeight: isHandoff
-                                        ? (shortHeight ? 230 : 320)
-                                        : 150,
-                                  ),
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.topCenter,
-                                    child: SizedBox(
-                                      width: constraints.maxWidth - 32,
-                                      child: LudogameCard(
-                                        padding: const EdgeInsets.all(12),
-                                        child: _controls(),
-                                      ),
-                                    ),
+                              // Controls sit BELOW the board in a FIXED-
+                              // height slot that is ALWAYS present,
+                              // empty or not, so the board above never
+                              // resizes when chips/notices appear or
+                              // disappear. There is NO Pass-to card
+                              // (owner requirement): turn change shows
+                              // only in the player rows and die.
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                height: shortHeight ? 48 : 58,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.topCenter,
+                                  child: SizedBox(
+                                    width: constraints.maxWidth - 32,
+                                    child: _controls(),
                                   ),
                                 ),
-                              ],
+                              ),
                             ],
                       ),
                     );
@@ -1421,7 +1484,7 @@ class _GameScreenState extends State<GameScreen>
                       member!.avatarUrl!,
                       fit: BoxFit.cover,
                       errorBuilder: (_, _, _) => Text(
-                        displayName.characters.first.toUpperCase(),
+                        avatarInitials(displayName),
                         style: const TextStyle(color: navy),
                       ),
                     ),
@@ -1429,7 +1492,7 @@ class _GameScreenState extends State<GameScreen>
                 : FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
-                      displayName.characters.first.toUpperCase(),
+                      avatarInitials(displayName),
                       style: const TextStyle(
                         fontSize: 21,
                         fontWeight: FontWeight.w800,
@@ -1862,163 +1925,13 @@ class _GameScreenState extends State<GameScreen>
   }
 
   Widget _controls() {
-    final actionVersion = state.version;
-    if (state.phase == TurnPhase.turnComplete) {
-      // FR-032 / FR-062 / UI-19: the handoff names the next player with a
-      // round colour avatar and initial, their home/kill status in words
-      // (never colour alone), the reason no move was possible, and — in
-      // Same Phone — a privacy cue before that player rolls. There is no
-      // separate Ready button: the next player taps the die beside their
-      // own photo (or this card) and the handoff is accepted and the die
-      // rolled in that one tap. AI seats are never accepted by tap.
-      final next = state.active;
-      final nextColor = playerColors[next.color]!;
-      final nextHuman = next.seatType == SeatType.human &&
-          (widget.online == null ||
-              widget.online!.localColor == next.color);
-      // The no-move reason is a prominent gold banner here, not a small
-      // info box: in the owner's screenshot it was easy to miss inside
-      // the card while the top status line was clipped.
-      final noMove = state.message.contains('No legal movement remains');
-      return GestureDetector(
-        key: const ValueKey('handoff-card'),
-        behavior: HitTestBehavior.opaque,
-        onTap: nextHuman ? () => _acceptAndRollHuman(actionVersion) : null,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_aiNoMove) _aiNoMoveBanner(),
-            if (noMove) ...[
-              Container(
-                key: const ValueKey('handoff-no-move-banner'),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFE7A4),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: gold, width: 2),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(
-                      Icons.warning_amber_rounded,
-                      color: navy,
-                      size: 22,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'No legal movement remains. Unusable numbers discarded.',
-                        style: const TextStyle(
-                          color: navy,
-                          fontSize: 15,
-                          height: 1.35,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  key: const ValueKey('handoff-avatar'),
-                  width: 56,
-                  height: 56,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: nextColor,
-                    border: Border.all(color: gold, width: 3),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Colors.black26,
-                        offset: Offset(0, 3),
-                        blurRadius: 6,
-                      ),
-                    ],
-                  ),
-                  child: Text(
-                    next.name.characters.first.toUpperCase(),
-                    style: TextStyle(
-                      color: next.color == PlayerColor.yellow ? navy : ivory,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Pass to ${next.name}',
-                        style: const TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w800,
-                          color: navy,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '${next.color.name[0].toUpperCase()}${next.color.name.substring(1)} \u2022 ${next.finishedCount}/4 home \u2022 ${next.hasCaptured ? 'Home unlocked' : '1 kill to unlock Home'}',
-                        style: const TextStyle(
-                          color: navy,
-                          fontSize: 14,
-                          height: 1.4,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (!noMove) LudogameInfoBanner(state.message),
-            if (widget.online == null) ...[
-              const SizedBox(height: 8),
-              Text(
-                'Pass the phone to ${next.name} \u2014 only ${next.name} rolls next.',
-                key: const ValueKey('handoff-privacy-cue'),
-                style: const TextStyle(
-                  color: navy,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-            if (nextHuman) ...[
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  const Icon(Icons.casino_outlined, color: navy, size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Tap the die beside ${next.name} \u2014 or tap this card \u2014 to roll.',
-                      style: const TextStyle(
-                        color: navy,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      );
-    }
+    // NO Pass-to card (owner requirement): on turn change nothing
+    // appears or disappears below the board. The next player is shown
+    // by the player rows (active glow + status text) and the die beside
+    // them; tapping that die accepts the handoff and rolls (FR-062).
+    // A no-move reason, when present, is small inline text inside the
+    // fixed-height slot — it never changes the layout.
+    final noMove = state.message.contains('No legal movement remains');
     // FR-032/034/070: tokens are moved by tapping them on the board — the
     // legal ones grow and glow there. No token list is shown below the
     // board. Pending numbers are only offered as a choice when more than
@@ -2029,6 +1942,27 @@ class _GameScreenState extends State<GameScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (noMove)
+          const Text(
+            'No legal movement remains. Unusable numbers discarded.',
+            key: ValueKey('no-move-inline'),
+            style: TextStyle(
+              color: ivory,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        if (!noMove &&
+            state.phase == TurnPhase.turnComplete &&
+            state.message.isNotEmpty)
+          Text(
+            state.message,
+            style: const TextStyle(
+              color: ivory,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
         if (_aiNoMove) _aiNoMoveBanner(),
         if (widget.online?.reconnecting == true) ...[
           const LudogameInfoBanner(
@@ -2106,6 +2040,12 @@ class _GameScreenState extends State<GameScreen>
               ],
             ),
           ),
+        if (_pickNumberHint && state.pending.length > 1) ...[
+          const SizedBox(height: 8),
+          const LudogameInfoBanner(
+            'Pick a number first — tap a number, then tap the token.',
+          ),
+        ],
         if (state.pending.length > 1) ...[
           const SizedBox(height: 10),
           Wrap(
@@ -2132,7 +2072,10 @@ class _GameScreenState extends State<GameScreen>
                       legal &&
                           _canMove &&
                           state.movementOwner.seatType == SeatType.human
-                      ? () => setState(() => selectedRoll = roll.id)
+                      ? () => setState(() {
+                          selectedRoll = roll.id;
+                          _pickNumberHint = false;
+                        })
                       : null,
                   child: Text(
                     '${roll.value}',
@@ -2201,13 +2144,31 @@ class _GameScreenState extends State<GameScreen>
             Padding(
               padding: const EdgeInsets.only(bottom: 14),
               child: LudogameCard(
-                child: Text(
-                  '${state.players.where((p) => p.color.index % 2 == team).map((p) => p.name).join(' + ')} — ${team == state.winningTeam ? 'WINNER' : 'LOSER'}',
-                  style: const TextStyle(
-                    color: navy,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${state.players.where((p) => p.color.index % 2 == team).map((p) => p.name).join(' + ')} — ${team == state.winningTeam ? 'WINNER' : 'LOSER'}',
+                      style: const TextStyle(
+                        color: navy,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    // FR-041: each member's finished count on the card.
+                    Text(
+                      state.players
+                          .where((p) => p.color.index % 2 == team)
+                          .map((p) => '${p.name} ${p.finishedCount}/4')
+                          .join('  •  '),
+                      style: const TextStyle(
+                        color: navy,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
