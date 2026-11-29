@@ -37,8 +37,9 @@ String avatarInitials(String name) {
 /// A token move also plays a slow, readable step-by-step hop along its
 /// path ([TokenMoveAnimation]): the token hops cell by cell instead of
 /// jumping, grows ~25% with a gold glow while travelling, leaves a faint
-/// trail of dots on the cells it crosses, a captured token shrinks away
-/// on the destination cell, and a token arriving home gets a gold pulse.
+/// trail of dots on the cells it crosses, a captured token flies back
+/// to its yard with a flash on the capture cell, and a token arriving
+/// home gets a gold pulse.
 /// The animation is purely visual — the match state is already committed,
 /// so it never blocks input, rolls or the next move — and it is skipped
 /// entirely when reduced motion is on (FR-043). The AI turn waits for the
@@ -87,11 +88,19 @@ class _BoardViewState extends State<BoardView> with TickerProviderStateMixin {
   /// Drives a token-move hop ([TokenMoveAnimation.duration]).
   late final _move = AnimationController(vsync: this);
 
+  /// Reduced-motion capture flash: the controller runs only the capture
+  /// phase (flash ring), mapped into [moverPhase]..1 progress.
+  bool _flashOnly = false;
+
   @override
   void initState() {
     super.initState();
+    game.reducedMotion = widget.reducedMotion;
     _move.addListener(() {
-      game.moveProgress = _move.value;
+      final anim = game.moveAnimation;
+      game.moveProgress = _flashOnly && anim != null
+          ? anim.moverPhase + _move.value * (1 - anim.moverPhase)
+          : _move.value;
     });
     _move.addStatusListener((status) {
       if (status == AnimationStatus.completed) {
@@ -105,9 +114,26 @@ class _BoardViewState extends State<BoardView> with TickerProviderStateMixin {
   }
 
   void _startMove(TokenMoveAnimation? animation) {
-    if (animation == null || widget.reducedMotion) {
+    _flashOnly = false;
+    if (animation == null) {
       game.moveAnimation = null;
       game.moveProgress = 0;
+      return;
+    }
+    if (widget.reducedMotion) {
+      // No hop/flight with reduced motion. A capture still gets its
+      // flash ring (victim already in its yard); anything else is
+      // instant, exactly as before.
+      if (animation.capturedVictims.isEmpty) {
+        game.moveAnimation = null;
+        game.moveProgress = 0;
+        return;
+      }
+      _flashOnly = true;
+      game.moveAnimation = animation;
+      game.moveProgress = animation.moverPhase;
+      _move.duration = const Duration(milliseconds: 450);
+      _move.forward(from: 0);
       return;
     }
     game.moveAnimation = animation;
@@ -121,6 +147,7 @@ class _BoardViewState extends State<BoardView> with TickerProviderStateMixin {
     super.didUpdateWidget(oldWidget);
     game.state = widget.state;
     game.legalTokens = widget.legalTokens;
+    game.reducedMotion = widget.reducedMotion;
     if (!identical(widget.moveAnimation, oldWidget.moveAnimation)) {
       _startMove(widget.moveAnimation);
     }
@@ -300,6 +327,9 @@ class _BoardGame extends FlameGame {
   MatchState state;
   Set<int> legalTokens;
 
+  /// FR-043: reduced motion — captures show the flash ring only.
+  bool reducedMotion = false;
+
   /// The token currently hopping, if any, and how far along its path it is
   /// (0..1). Set from the widget; the Flame loop repaints every frame.
   TokenMoveAnimation? moveAnimation;
@@ -314,24 +344,31 @@ class _BoardGame extends FlameGame {
       legalTokens: legalTokens,
       moveAnimation: moveAnimation,
       moveProgress: moveProgress,
+      reducedMotion: reducedMotion,
     ).paint(canvas, Size(size.x, size.y));
   }
 }
 
 /// A token that was captured by the moving token: it sits on the
-/// destination cell until the mover's last step, then shrinks away. It
-/// reappears in its yard in the committed state.
+/// destination cell until the mover lands, then visibly flies back to
+/// its yard slot (owner 2026-11-29: capture motion must be seen, not a
+/// teleport/shrink). It is already back in its yard in the committed
+/// state; this only drives the return flight.
 class CapturedTokenAnimation {
   const CapturedTokenAnimation({
     required this.color,
     required this.token,
     required this.center,
+    required this.yardCenter,
   });
   final PlayerColor color;
   final int token;
 
   /// Board-unit center of the cell it was captured on.
   final Offset center;
+
+  /// Board-unit center of its yard slot — where the return flight ends.
+  final Offset yardCenter;
 }
 
 /// Step-by-step movement for one token: the board-unit centers it hops
@@ -368,8 +405,25 @@ class TokenMoveAnimation {
   /// ~190ms per cell, at least ~400ms for a one-step hop and at most
   /// ~1140ms for a full six — slow enough to follow cell by cell, so the
   /// route reads instead of flashing past.
-  Duration get duration =>
+  Duration get moverDuration =>
       Duration(milliseconds: (steps * 190).clamp(400, 1140));
+
+  /// Extra time after the mover lands for captured tokens to fly back
+  /// to their yard (owner 2026-11-29: the capture must be visible).
+  static const captureDuration = Duration(milliseconds: 550);
+
+  /// Total animation length: the hop, plus the capture return flight
+  /// when this move captured anyone.
+  Duration get duration =>
+      moverDuration +
+      (capturedVictims.isEmpty ? Duration.zero : captureDuration);
+
+  /// Fraction of [duration] spent hopping (1 when nothing was
+  /// captured). The capture return flight plays in the remainder.
+  double get moverPhase {
+    final total = duration.inMilliseconds;
+    return total == 0 ? 1 : moverDuration.inMilliseconds / total;
+  }
 
   /// Board-unit center of a token at [progress]: the yard slot, a track
   /// or lane cell, or the home triangle at 56. Mirrors the centers
@@ -458,6 +512,7 @@ class TokenMoveAnimation {
             color: victim.color,
             token: victim.token,
             center: tokenCenter(victim.color, victim.old, victim.token),
+            yardCenter: tokenCenter(victim.color, -1, victim.token),
           ),
       ],
       homeEntry: mover.next == 56,
@@ -472,10 +527,15 @@ class BoardArtPainter extends CustomPainter {
     this.hero = false,
     this.moveAnimation,
     this.moveProgress = 0,
+    this.reducedMotion = false,
   });
   final MatchState state;
   final Set<int> legalTokens;
   final bool hero;
+
+  /// FR-043: with reduced motion a capture shows no flight — the victim
+  /// is already in its yard and only the capture flash ring plays.
+  final bool reducedMotion;
 
   /// While a move hop plays, the moving token (and a captured token) are
   /// hidden from their committed spots and drawn travelling instead.
@@ -490,6 +550,25 @@ class BoardArtPainter extends CustomPainter {
   /// cells — the shield is always drawn, never omitted.
   static double shieldScale(int count) =>
       count <= 4 ? 1 : count <= 8 ? .7 : .5;
+
+  /// Safe squares (FR-069: start squares + star squares) that currently
+  /// hold at least one token. The painter draws an on-top badge on
+  /// these cells so the stop stays visible under a goti (owner
+  /// 2026-11-29: the star disappeared under the token). Pure data so
+  /// tests can verify the badge set without painting.
+  static Set<Cell> safeBadgeCells(MatchState state) {
+    final cells = <Cell>{};
+    for (final player in state.players) {
+      for (final progress in player.progress) {
+        if (progress < 0 || progress > 50) continue;
+        final square = BoardGeometry.outerIndex(player.color, progress);
+        if (BoardGeometry.safe.contains(square)) {
+          cells.add(BoardGeometry.outer[square]);
+        }
+      }
+    }
+    return cells;
+  }
 
   /// Every visible token with its board position, visual radius and
   /// legality, in draw order (yard tokens first, then on-track tokens).
@@ -542,7 +621,7 @@ class BoardArtPainter extends CustomPainter {
                 (origin.dx + (t.isEven ? 2 : 4)) * u,
                 (origin.dy + (t < 2 ? 2 : 4)) * u,
               ),
-              radius: u * .35 * (legal ? legalScale : 1),
+              radius: u * .44 * (legal ? legalScale : 1),
               legal: legal,
             ),
           );
@@ -570,7 +649,7 @@ class BoardArtPainter extends CustomPainter {
             color: entry.value[i].$1,
             token: entry.value[i].$2,
             center: center,
-            radius: u * .35 / columns * (legal ? legalScale : 1),
+            radius: u * .44 / columns * (legal ? legalScale : 1),
             legal: legal,
             cell: c,
           ),
@@ -800,6 +879,66 @@ class BoardArtPainter extends CustomPainter {
       );
     }
     _paintMoveAnimation(canvas, u);
+    // Safe-stop badges ON TOP of tokens (owner 2026-11-29): when a goti
+    // sits on a star/start square the centred marker is covered, so a
+    // small badge in the cell's top-right corner keeps the stop
+    // visible. Empty safe cells keep their centred marker only.
+    for (final c in safeBadgeCells(state)) {
+      final square = BoardGeometry.outer.indexOf(c);
+      final center = Offset((c.col + .80) * u, (c.row + .20) * u);
+      if (BoardGeometry.stars.contains(square)) {
+        final star = Path();
+        for (var k = 0; k < 10; k++) {
+          final angle = -math.pi / 2 + k * math.pi / 5,
+              radius = u * (k.isEven ? 0.17 : 0.075);
+          final x = center.dx + math.cos(angle) * radius,
+              y = center.dy + math.sin(angle) * radius;
+          if (k == 0) {
+            star.moveTo(x, y);
+          } else {
+            star.lineTo(x, y);
+          }
+        }
+        star.close();
+        canvas.drawPath(star, Paint()..color = gold);
+        canvas.drawPath(
+          star,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = u * .03
+            ..color = navy,
+        );
+      } else {
+        // Start square: mini arrow badge pointing along the track.
+        final color = BoardGeometry.starts.entries
+            .firstWhere((e) => e.value == square)
+            .key;
+        canvas.save();
+        canvas.translate(center.dx, center.dy);
+        canvas.rotate(color.index * math.pi / 2);
+        final arrow = Path()
+          ..moveTo(-u * .13, -u * .05)
+          ..lineTo(u * .02, -u * .05)
+          ..lineTo(u * .02, -u * .12)
+          ..lineTo(u * .15, 0)
+          ..lineTo(u * .02, u * .12)
+          ..lineTo(u * .02, u * .05)
+          ..lineTo(-u * .13, u * .05)
+          ..close();
+        canvas.drawPath(
+          arrow,
+          Paint()..color = Color.lerp(playerColors[color]!, navy, .35)!,
+        );
+        canvas.drawPath(
+          arrow,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = u * .025
+            ..color = Colors.white,
+        );
+        canvas.restore();
+      }
+    }
     if (state.mode == MatchMode.sathi) {
       final byCell = <Cell, List<BoardTokenPlacement>>{};
       for (final placement
@@ -874,14 +1013,20 @@ class BoardArtPainter extends CustomPainter {
   /// Draws the token that just moved hopping cell by cell along its path,
   /// with a big bounce per cell, grown ~25% with a gold glow while it
   /// travels, and a faint trail of dots on the cells it crosses so the
-  /// route stays visible; a captured token shrinks away on the destination
-  /// cell during the last step, and a token arriving home gets a gold
-  /// pulse. No-op when no move is animating.
+  /// route stays visible. After the mover lands, every captured token
+  /// visibly flies back to its yard slot along an arc while a gold flash
+  /// ring expands on the capture cell (owner 2026-11-29: capture motion
+  /// must be seen). With reduced motion the victim is already in its
+  /// yard and only the flash ring plays. A token arriving home gets a
+  /// gold pulse. No-op when no move is animating.
   void _paintMoveAnimation(Canvas canvas, double u) {
     final anim = moveAnimation;
     if (anim == null || anim.steps < 1) return;
     final total = anim.steps;
-    final scaled = (moveProgress * total).clamp(0.0, total.toDouble());
+    // The hop plays in the first [moverPhase] of the timeline; the
+    // capture return flight plays in the rest.
+    final moverProgress = (moveProgress / anim.moverPhase).clamp(0.0, 1.0);
+    final scaled = (moverProgress * total).clamp(0.0, total.toDouble());
     var step = scaled.floor();
     double frac;
     if (step >= total) {
@@ -929,12 +1074,12 @@ class BoardArtPainter extends CustomPainter {
     const travellingScale = 1.25;
     canvas.drawCircle(
       travellingCenter,
-      u * .35 * travellingScale * 1.45,
+      u * .44 * travellingScale * 1.45,
       Paint()..color = gold.withValues(alpha: .30),
     );
     canvas.drawCircle(
       travellingCenter,
-      u * .35 * travellingScale * 1.22,
+      u * .44 * travellingScale * 1.22,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = u * .07
@@ -943,41 +1088,75 @@ class BoardArtPainter extends CustomPainter {
     ring(
       canvas,
       travellingCenter,
-      u * .35 * travellingScale,
+      u * .44 * travellingScale,
       playerColors[anim.color]!,
       false,
       label: '${anim.token + 1}',
     );
-    // Every captured token waits on the destination cell until the
-    // mover's last step, then shrinks away (each is already back in its
-    // yard in the committed state). Several victims on one cell are
-    // nudged apart so each shrink stays visible.
+    // Captured tokens wait on the destination cell while the mover
+    // hops, then fly back to their yard slots along an arc (each is
+    // already back in its yard in the committed state) while a gold
+    // flash ring expands on the capture cell. Several victims on one
+    // cell are nudged apart so each flight stays visible. Reduced
+    // motion: no flight — the victim sits in its yard at once and only
+    // the flash ring plays.
     final victims = anim.capturedVictims;
     if (victims.isNotEmpty) {
-      final lastStepStart = (total - 1) / total;
-      final scale = moveProgress < lastStepStart
-          ? 1.0
-          : 1 - (moveProgress - lastStepStart) / (1 - lastStepStart);
-      if (scale > .01) {
-        for (var i = 0; i < victims.length; i++) {
-          final victim = victims[i];
-          final nudge = (i - (victims.length - 1) / 2) * u * .22;
-          ring(
-            canvas,
-            Offset(
-              victim.center.dx * u + nudge,
-              victim.center.dy * u,
-            ),
-            u * .35 * scale,
-            playerColors[victim.color]!,
-            false,
-            label: '${victim.token + 1}',
+      final captureT = moveProgress < anim.moverPhase
+          ? 0.0
+          : ((moveProgress - anim.moverPhase) / (1 - anim.moverPhase))
+                .clamp(0.0, 1.0);
+      if (captureT > 0) {
+        // Flash ring on the capture cell (all victims share the cell).
+        final flashCenter = Offset(
+          victims.first.center.dx * u,
+          victims.first.center.dy * u,
+        );
+        canvas.drawCircle(
+          flashCenter,
+          u * (.35 + .45 * captureT),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = u * .07
+            ..color = gold.withValues(alpha: .9 * (1 - captureT)),
+        );
+      }
+      for (var i = 0; i < victims.length; i++) {
+        final victim = victims[i];
+        final nudge = (i - (victims.length - 1) / 2) * u * .22;
+        final from = Offset(victim.center.dx * u + nudge, victim.center.dy * u);
+        final to = Offset(victim.yardCenter.dx * u, victim.yardCenter.dy * u);
+        Offset pos;
+        double radiusScale;
+        if (captureT == 0) {
+          pos = from;
+          radiusScale = 1;
+        } else if (reducedMotion) {
+          pos = to;
+          radiusScale = 1;
+        } else {
+          final eased = captureT < .5
+              ? 2 * captureT * captureT
+              : 1 - math.pow(-2 * captureT + 2, 2) / 2;
+          final lift = math.sin(captureT * math.pi) * u * 1.1;
+          pos = Offset(
+            from.dx + (to.dx - from.dx) * eased,
+            from.dy + (to.dy - from.dy) * eased - lift,
           );
+          radiusScale = 1 - .25 * captureT;
         }
+        ring(
+          canvas,
+          pos,
+          u * .44 * radiusScale,
+          playerColors[victim.color]!,
+          false,
+          label: '${victim.token + 1}',
+        );
       }
     }
-    if (anim.homeEntry && moveProgress > (total - 1) / total) {
-      final homeFrac = (moveProgress - (total - 1) / total) * total;
+    if (anim.homeEntry && moverProgress > (total - 1) / total) {
+      final homeFrac = (moverProgress - (total - 1) / total) * total;
       canvas.drawCircle(
         Offset(7.5 * u, 7.5 * u),
         u * (.55 + .35 * homeFrac),
@@ -1026,7 +1205,9 @@ class BoardArtPainter extends CustomPainter {
     );
     canvas.drawCircle(center, radius, p..color = const Color(0xFFB78327));
     // A narrow metallic rim, with a flat colored inset. The outer radius and
-    // token centers retain the approved 70%-of-cell footprint and stack positions.
+    // token centers retain the 88%-of-cell footprint (owner 2026-11-29:
+    // gotis must nearly fill their cell, like the reference image) and
+    // stack positions.
     canvas.drawCircle(
       center,
       radius * .91,

@@ -43,6 +43,12 @@ List<Offset> diePipPoints(int value) => <Offset>[
   if (value == 6) ...[const Offset(.22, .5), const Offset(.78, .5)],
 ];
 
+/// The one die size, everywhere: top and bottom rows, human and AI
+/// (owner 2026-11-29: the die changed size between sides and looked
+/// blurry). Player rows are fixed-height with NO scaling, so the die
+/// always renders at exactly this size, crisp.
+const double dieSizeDp = 64;
+
 /// Face shown before the first roll (and whenever no roll is in play).
 /// The die must always read as a real die ready to tap — never a blank
 /// square — so the idle state shows a full 6 in a muted tone instead of
@@ -67,23 +73,18 @@ class _DiePips extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final points = diePipPoints(value);
-    final radius = size.width * .135;
+    final radius = size.width * .14;
     final pipColor = muted ? const Color(0xFF64748F) : navy;
+    // Crisp pips (owner 2026-11-29: "dice blur ho rha h"): one hard-edged
+    // filled circle per pip — no soft shadow, no specular highlight,
+    // nothing that smears the edge. Painted at exact widget size (the
+    // die is never scaled), so edges stay sharp.
+    final pipPaint = Paint()
+      ..isAntiAlias = true
+      ..color = pipColor;
     for (final point in points) {
       final center = Offset(point.dx * size.width, point.dy * size.height);
-      // Soft drop shadow under each pip, so the face reads as a real die.
-      canvas.drawCircle(
-        center + const Offset(0, 1.2),
-        radius,
-        Paint()..color = const Color(0x33040C1C),
-      );
-      canvas.drawCircle(center, radius, Paint()..color = pipColor);
-      // Tiny specular highlight, top-left of each pip.
-      canvas.drawCircle(
-        center + Offset(-radius * .35, -radius * .35),
-        radius * .32,
-        Paint()..color = const Color(0x66FFFFFF),
-      );
+      canvas.drawCircle(center, radius, pipPaint);
     }
   }
 
@@ -765,6 +766,16 @@ class _GameScreenState extends State<GameScreen>
     VoidCallback? dieAction,
   ) {
     if (!active) return null;
+    final base = _dieLabelBase(player, dieAction);
+    // Online turn timer rides on the die label (it used to be a separate
+    // line under the avatar, which changed the row height — and with it
+    // the die size — between turns).
+    final seconds = widget.online?.remainingSeconds;
+    if (base != null && seconds != null) return '$base • ${seconds}s';
+    return base;
+  }
+
+  String? _dieLabelBase(PlayerState player, VoidCallback? dieAction) {
     if (_rolling) {
       return player.seatType == SeatType.ai
           ? '${player.name} AI rolling…'
@@ -1189,7 +1200,7 @@ class _GameScreenState extends State<GameScreen>
         }
       },
       child: PageShell(
-        title: 'ludogame',
+        title: 'RollDice',
         dark: true,
         leading: IconButton(
           tooltip: 'Back',
@@ -1231,33 +1242,53 @@ class _GameScreenState extends State<GameScreen>
                     // changes or row text changes.
                     // MAXIMUM board (owner 2026-11-29: competitor board
                     // fills the screen, "extra space ni chori hui koi"):
-                    // side padding is only 4dp and the header/gaps are
-                    // trimmed so the board reaches ~97% of the pane
+                    // side padding is only 2dp and the header/gaps are
+                    // trimmed so the board reaches ~99% of the pane
                     // width, while the player rows, 64dp die and
                     // controls keep their fixed heights (readability and
                     // the one-fixed-size guarantee are unchanged).
-                    const sidePad = 4.0;
+                    // ONE DIE SIZE (owner 2026-11-29): rows are NOT
+                    // wrapped in a scaling FittedBox any more — that
+                    // scaled the whole row (die included) by a factor
+                    // that varied with row content, so the die shrank
+                    // on one side and grew on the other, and looked
+                    // blurry. Row content now has fixed slot heights
+                    // that exactly fill the row height below, so the
+                    // die always renders at dieSizeDp, unscaled.
+                    const sidePad = 2.0;
+                    double rowHeightFor(List<PlayerColor> colors) {
+                      final rowPlayers = [
+                        for (final color in colors)
+                          ...state.players.where((p) => p.color == color),
+                      ];
+                      final compact = rowPlayers.length > 1;
+                      final hasLocal = rowPlayers.any(
+                        (p) => widget.online?.localColor == p.color,
+                      );
+                      if (hasLocal && compact) return shortHeight ? 143 : 158;
+                      if (hasLocal) return shortHeight ? 87 : 89;
+                      if (compact) return shortHeight ? 99 : 120;
+                      return shortHeight ? 64 : 89;
+                    }
+
                     Widget fittedRow(List<PlayerColor> colors) =>
                         SizedBox(
-                          height: shortHeight ? 60 : 86,
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: SizedBox(
-                              width: constraints.maxWidth - sidePad * 2,
-                              child: _playerRow(
-                                colors,
-                                showRollHint: shortHeight,
-                                shortHeight: shortHeight,
-                              ),
+                          height: rowHeightFor(colors),
+                          child: SizedBox(
+                            width: constraints.maxWidth - sidePad * 2,
+                            child: _playerRow(
+                              colors,
+                              showRollHint: shortHeight,
+                              shortHeight: shortHeight,
                             ),
                           ),
                         );
                     return Padding(
                       padding: const EdgeInsets.fromLTRB(
                         sidePad,
-                        4,
+                        2,
                         sidePad,
-                        4,
+                        2,
                       ),
                       child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1265,7 +1296,7 @@ class _GameScreenState extends State<GameScreen>
                               // Fixed-height header: text scale must never
                               // change the board size below.
                               SizedBox(
-                                height: 16,
+                                height: 14,
                                 child: FittedBox(
                                   fit: BoxFit.scaleDown,
                                   child: Text(
@@ -1288,7 +1319,7 @@ class _GameScreenState extends State<GameScreen>
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 2),
+                              const SizedBox(height: 1),
                               Center(
                                 child: Container(
                                   height: 3,
@@ -1296,12 +1327,12 @@ class _GameScreenState extends State<GameScreen>
                                   color: gold,
                                 ),
                               ),
-                              const SizedBox(height: 3),
+                              const SizedBox(height: 2),
                               fittedRow([
                                 PlayerColor.red,
                                 PlayerColor.green,
                               ]),
-                              const SizedBox(height: 2),
+                              const SizedBox(height: 1),
                               Expanded(
                                 child: Stack(
                                   children: [
@@ -1356,7 +1387,7 @@ class _GameScreenState extends State<GameScreen>
                                   ],
                                 ),
                               ),
-                              const SizedBox(height: 2),
+                              const SizedBox(height: 1),
                               fittedRow([
                                 PlayerColor.blue,
                                 PlayerColor.yellow,
@@ -1368,9 +1399,9 @@ class _GameScreenState extends State<GameScreen>
                               // disappear. There is NO Pass-to card
                               // (owner requirement): turn change shows
                               // only in the player rows and die.
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 2),
                               SizedBox(
-                                height: shortHeight ? 48 : 58,
+                                height: shortHeight ? 44 : 58,
                                 child: FittedBox(
                                   fit: BoxFit.scaleDown,
                                   alignment: Alignment.topCenter,
@@ -1447,19 +1478,26 @@ class _GameScreenState extends State<GameScreen>
     // current player).
     final dieOwnerColor = _dieHoldColor ?? state.active.color;
     final active = dieOwnerColor == player.color;
-    final avatarSize = shortHeight ? 38.0 : 46.0;
+    // Fixed slot heights (owner 2026-11-29, one die size): the identity
+    // is avatar + name slot + thinking slot, always the same height, so
+    // the row — and the die in it — never changes size between turns.
+    final avatarSize = compactSeats
+        ? (shortHeight ? 30.0 : 36.0)
+        : (shortHeight ? 32.0 : 40.0);
+    final nameSlotHeight = shortHeight ? 14.0 : 16.0;
+    final thinkingSlotHeight = shortHeight ? 12.0 : 14.0;
     final paneWidth = MediaQuery.sizeOf(context).width.clamp(0.0, 480.0);
     // Compact rows hold the identity, the gap and the 64dp die side by
     // side, so the identity may take at most the half-row minus the die,
     // the 8dp gap and slack. The identity floor is low (48) and the name
     // ellipsises, so narrow (320dp) rows fit without overflow.
-    // 20 = 8dp total side padding (4+4, maximum-board layout) + the
+    // 16 = 4dp total side padding (2+2, maximum-board layout) + the
     // 12dp gap between the two seats in a compact row.
-    final maxIdentityWidth = compactSeats ? (paneWidth - 20) / 2 - 76 : 112.0;
+    final maxIdentityWidth = compactSeats ? (paneWidth - 16) / 2 - 76 : 112.0;
     final isLocal = widget.online?.localColor == player.color;
     final scaledIdentity = MediaQuery.textScalerOf(context).scale(66);
     final identityWidth = isLocal
-        ? 124.0
+        ? (compactSeats ? max(48.0, maxIdentityWidth) : 124.0)
         : scaledIdentity.clamp(48.0, max(48.0, maxIdentityWidth)).toDouble();
     final identity = SizedBox(
       width: identityWidth,
@@ -1547,35 +1585,48 @@ class _GameScreenState extends State<GameScreen>
                 key:ValueKey('mic-status-${player.color.name}'), size:16,
                 color:member?.micOn == true ? gold : ivory)))])),
           const SizedBox(height: 4),
-          Text(
-            '$displayName${player.seatType == SeatType.ai ? ' • AI' : ''}',
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: ivory,
-              fontSize: 14,
-              height: 1.15,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          if (active && widget.online?.remainingSeconds != null)
-            Text(
-              '${widget.online!.remainingSeconds}s',
-              style: const TextStyle(color: gold, fontSize: 12),
-            ),
-          if (_aiThinking && active && player.seatType == SeatType.ai)
-            Text(
-              '${player.name} AI is thinking…',
-              key: const ValueKey('ai-thinking-label'),
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                color: gold,
-                fontSize: 12,
-                height: 1.2,
-                fontWeight: FontWeight.w700,
+          // Fixed-height name slot: long names shrink inside the slot
+          // (FittedBox) instead of growing the row.
+          SizedBox(
+            height: nameSlotHeight,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '$displayName${player.seatType == SeatType.ai ? ' • AI' : ''}',
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                style: const TextStyle(
+                  color: ivory,
+                  fontSize: 14,
+                  height: 1.15,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
+          ),
+          // Fixed-height thinking slot, always present: the AI-thinking
+          // line appears inside it without changing the row height.
+          // (The online seconds timer rides on the die label instead.)
+          SizedBox(
+            height: thinkingSlotHeight,
+            child: _aiThinking && active && player.seatType == SeatType.ai
+                ? FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '${player.name} AI is thinking…',
+                      key: const ValueKey('ai-thinking-label'),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      style: const TextStyle(
+                        color: gold,
+                        fontSize: 12,
+                        height: 1.2,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  )
+                : null,
+          ),
         ],
       ),
     );
@@ -1589,8 +1640,8 @@ class _GameScreenState extends State<GameScreen>
     final dieAction = _dieAction(player, actionVersion);
     final dieFace = _dieFace ?? (_heldNext != null ? _heldRollValue : state.lastRoll);
     final dieButton = SizedBox(
-      width: 64,
-      height: 64,
+      width: dieSizeDp,
+      height: dieSizeDp,
       child: FilledButton(
         key: const ValueKey('roll-die'),
         style: FilledButton.styleFrom(
@@ -1623,7 +1674,7 @@ class _GameScreenState extends State<GameScreen>
         // so it reads at a glance as a die ready to tap. A rolled face
         // paints full-strength navy pips.
         child: CustomPaint(
-          size: const Size(52, 52),
+          size: const Size(56, 56),
           painter: _DiePips(
             dieDisplayFace(dieFace),
             muted: dieIsIdle(dieFace),
@@ -1686,8 +1737,8 @@ class _GameScreenState extends State<GameScreen>
                 boxShadow: [
                   const BoxShadow(
                     color: Color(0x80040C1C),
-                    offset: Offset(0, 4),
-                    blurRadius: 8,
+                    offset: Offset(0, 3),
+                    blurRadius: 5,
                   ),
                   if (active)
                     BoxShadow(
@@ -1747,15 +1798,58 @@ class _GameScreenState extends State<GameScreen>
         // view, and widening the die column would overflow the row.
       ],
     );
+    // Die state label. Normal rows reserve a fixed-height slot under
+    // the die (always present, so the row height never changes). Short
+    // rows have no spare height, so the label overlays just below the
+    // die instead (paint only — it never affects layout or die size).
+    final dieLabelText = _dieLabel(player, active, dieAction);
+    final dieShown = shortHeight
+        ? Stack(
+            clipBehavior: Clip.none,
+            children: [
+              die,
+              if (dieLabelText != null)
+                Positioned(
+                  top: dieSizeDp + 1,
+                  left: bottom ? 0 : null,
+                  right: bottom ? null : 0,
+                  width: 150,
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      dieLabelText,
+                      key: const ValueKey('die-label'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: bottom ? TextAlign.left : TextAlign.right,
+                      style: const TextStyle(
+                        color: gold,
+                        fontSize: 11,
+                        height: 1.2,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          )
+        : die;
     final rank = state.ranks.indexOf(player.color);
-    final statusContent = Padding(
-      padding: const EdgeInsets.only(top: 5),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: bottom
-            ? CrossAxisAlignment.start
-            : CrossAxisAlignment.end,
-        children: [
+    // Fixed-height status slot: the text shrinks inside the slot
+    // (FittedBox) instead of changing the row height between turns.
+    final statusContent = SizedBox(
+      height: compactSeats ? 35 : 43,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: bottom ? Alignment.topLeft : Alignment.topRight,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 5),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: bottom
+                ? CrossAxisAlignment.start
+                : CrossAxisAlignment.end,
+            children: [
           if (showRollHint && active && state.canRoll)
             Semantics(
               liveRegion: true,
@@ -1770,18 +1864,20 @@ class _GameScreenState extends State<GameScreen>
                 ),
               ),
             ),
-          Text(
-            rank >= 0
-                ? '${_place(rank + 1)} place • Finished'
-                : '${player.finishedCount}/4 home${active ? ' \u2022 Your turn' : ''}\n${player.hasCaptured ? 'Home unlocked' : '1 kill to unlock Home'}',
-            textAlign: bottom ? TextAlign.left : TextAlign.right,
-            style: const TextStyle(
-              color: Color(0xFFDFE6F2),
-              fontSize: 13,
-              height: 1.45,
-            ),
+              Text(
+                rank >= 0
+                    ? '${_place(rank + 1)} place • Finished'
+                    : '${player.finishedCount}/4 home${active ? ' \u2022 Your turn' : ''}\n${player.hasCaptured ? 'Home unlocked' : '1 kill to unlock Home'}',
+                textAlign: bottom ? TextAlign.left : TextAlign.right,
+                style: TextStyle(
+                  color: const Color(0xFFDFE6F2),
+                  fontSize: compactSeats ? 11 : 13,
+                  height: compactSeats ? 1.35 : 1.45,
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
     final avatarAndDie = Row(
@@ -1789,61 +1885,96 @@ class _GameScreenState extends State<GameScreen>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: bottom
           ? [
-              if (active) ...[die, const SizedBox(width: 8)],
+              if (active) ...[dieShown, const SizedBox(width: 8)],
               identity,
             ]
           : [
               identity,
-              if (active) ...[const SizedBox(width: 8), die],
+              if (active) ...[const SizedBox(width: 8), dieShown],
             ],
     );
     // The die's state label sits under the avatar-and-die row, aligned to
     // the die's side (left for the bottom rows, right for the top rows).
     // Its width is capped at the avatar-and-die width so a longer label
     // ("Rolled 3 — No move") can never widen the column and shift the die.
-    final dieLabelText = _dieLabel(player, active, dieAction);
-    final dieLabel = dieLabelText == null
+    // Normal rows always reserve the 15dp slot (empty or not) so the row
+    // height — and the die size — never changes between turns. Short
+    // rows overlay the label under the die instead (see dieShown).
+    final dieLabel = shortHeight
         ? null
-        : Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: SizedBox(
-              width: identityWidth + 72,
-              child: Semantics(
-                liveRegion: true,
-                child: Text(
-                  dieLabelText,
-                  key: const ValueKey('die-label'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: bottom ? TextAlign.left : TextAlign.right,
-                  style: const TextStyle(
-                    color: gold,
-                    fontSize: 11,
-                    height: 1.2,
-                    fontWeight: FontWeight.w700,
+        : SizedBox(
+            height: 15,
+            // Local seat: the label sits in the die column beside the
+            // social controls, so it is capped at die width (longer
+            // labels ellipsise) instead of starving the controls row.
+            width: isLocal ? dieSizeDp : identityWidth + 72,
+            child: dieLabelText == null
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        dieLabelText,
+                        key: const ValueKey('die-label'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: bottom ? TextAlign.left : TextAlign.right,
+                        style: const TextStyle(
+                          color: gold,
+                          fontSize: 11,
+                          height: 1.2,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ),
           );
     if (isLocal) {
-      final localWidth = compactSeats ? min(152.0, (paneWidth - 20) / 2) : 152.0;
-      return Column(crossAxisAlignment:bottom ? CrossAxisAlignment.end : CrossAxisAlignment.start,children:[
-        SizedBox(width:localWidth,child:Stack(clipBehavior:Clip.none,children:[
-          SizedBox(width:124,child:identity),
-          if(active)Positioned(left:localWidth - 64,top:0,child:die),
-        ])),
-        if (dieLabel != null)
-          SizedBox(
-            width: localWidth,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: dieLabel,
+      // Online local seat: identity | social+status | die column. The
+      // die column is never scaled, so the local die is dieSizeDp like
+      // every other seat (it used to be scaled down with the column).
+      final dieColumn = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [dieShown, ?dieLabel],
+      );
+      if (compactSeats) {
+        return Column(
+          crossAxisAlignment: bottom
+              ? CrossAxisAlignment.end
+              : CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                identity,
+                const SizedBox(width: 8),
+                if (active) dieColumn,
+              ],
+            ),
+            _localSocialControls(),
+            statusContent,
+          ],
+        );
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          identity,
+          const SizedBox(width: 8),
+          // Expanded bounds the social+status column so its FittedBox
+          // status text scales inside the row instead of overflowing.
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [_localSocialControls(), statusContent],
             ),
           ),
-        SizedBox(width:localWidth,child:Align(alignment:Alignment.centerLeft,child:_localSocialControls())),
-        statusContent,
-      ]);
+          if (active) dieColumn,
+        ],
+      );
     }
     if (compactSeats) {
       return Column(
@@ -1901,6 +2032,12 @@ class _GameScreenState extends State<GameScreen>
     3 => '3rd',
     _ => '4th',
   };
+
+  /// Real tracked kills for the results stats: every committed capture
+  /// emits TOKEN_CAPTURED under the capturer's seat (the active player).
+  int _killsFor(PlayerColor color) => state.events
+      .where((e) => e.type == 'TOKEN_CAPTURED' && e.player == color)
+      .length;
 
   /// Gold pill shown while an AI turn passes with no legal move, so the
   /// pass is seen instead of the turn silently jumping to the next player.
@@ -2140,31 +2277,54 @@ class _GameScreenState extends State<GameScreen>
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Center(
-          child: Container(
-            width: 96,
-            height: 96,
+        // Winner celebration header: gold trophy over a lightweight
+        // confetti burst (static sparkles when reduced motion is on).
+        SizedBox(
+          height: 150,
+          child: Stack(
             alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: ivory,
-              border: Border.all(color: gold, width: 3),
-              boxShadow: const [
-                BoxShadow(
-                  color: Colors.black26,
-                  offset: Offset(0, 4),
-                  blurRadius: 10,
+            children: [
+              Positioned.fill(
+                child: _ResultsConfetti(
+                  reducedMotion: _feedback.reduceMotion,
+                  colors: [
+                    gold,
+                    ...state.players.map((p) => playerColors[p.color]!),
+                  ],
                 ),
-              ],
-            ),
-            child: const Icon(
-              Icons.emoji_events_rounded,
-              color: gold,
-              size: 56,
-            ),
+              ),
+              Container(
+                width: 112,
+                height: 112,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: ivory,
+                  border: Border.all(color: gold, width: 4),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: gold,
+                      offset: Offset(0, 0),
+                      blurRadius: 24,
+                      spreadRadius: 2,
+                    ),
+                    BoxShadow(
+                      color: Colors.black26,
+                      offset: Offset(0, 4),
+                      blurRadius: 10,
+                    ),
+                  ],
+                ),
+                child: const Icon(
+                  Icons.emoji_events_rounded,
+                  color: gold,
+                  size: 64,
+                ),
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 8),
         const Text(
           'Match Results',
           textAlign: TextAlign.center,
@@ -2174,6 +2334,22 @@ class _GameScreenState extends State<GameScreen>
             fontWeight: FontWeight.w800,
           ),
         ),
+        if (!state.isDraw && state.ranks.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              state.mode == MatchMode.sathi
+                  ? '${state.players.where((p) => p.color.index % 2 == state.winningTeam).map((p) => p.name).join(' + ')} win the match!'
+                  : '${state.players.firstWhere((p) => p.color == state.ranks.first).name} wins the match!',
+              key: const ValueKey('results-winner-banner'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: gold,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
         const SizedBox(height: 8),
         Center(
           child: Container(height: 3, width: 44, color: gold),
@@ -2218,32 +2394,91 @@ class _GameScreenState extends State<GameScreen>
             ),
         ...state.ranks.indexed.map((entry) {
           final player = state.players.firstWhere((p) => p.color == entry.$2);
+          final isWinner = entry.$1 == 0 && !state.isDraw;
           return Container(
+            key: ValueKey('result-card-${player.color.name}'),
             margin: const EdgeInsets.only(bottom: 14),
-            padding: const EdgeInsets.all(18),
+            padding: EdgeInsets.all(isWinner ? 20 : 16),
             decoration: BoxDecoration(
               color: ivory,
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: playerColors[player.color]!, width: 2),
-              boxShadow: const [
-                BoxShadow(
+              border: Border.all(
+                color: isWinner ? gold : playerColors[player.color]!,
+                width: isWinner ? 3 : 1.5,
+              ),
+              boxShadow: [
+                if (isWinner)
+                  const BoxShadow(
+                    color: gold,
+                    blurRadius: 18,
+                    spreadRadius: 1,
+                    offset: Offset(0, 2),
+                  ),
+                const BoxShadow(
                   color: Colors.black26,
                   blurRadius: 10,
                   offset: Offset(0, 4),
                 ),
               ],
             ),
-            child: Text(
-              '${entry.$1 + 1}. ${player.name} — ${entry.$1 == 0
-                  ? 'WINNER'
-                  : entry.$1 == state.ranks.length - 1 && !state.isDraw
-                  ? 'LOSER'
-                  : '${_place(entry.$1 + 1)} PLACE'}${state.forfeitRanks.containsKey(player.color) ? ' • FORFEITED' : ''}',
-              style: const TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-                color: navy,
-              ),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: playerColors[player.color],
+                    border: Border.all(
+                      color: isWinner ? gold : ivory,
+                      width: 2,
+                    ),
+                  ),
+                  child: Text(
+                    player.name.isEmpty
+                        ? '?'
+                        : player.name[0].toUpperCase(),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${entry.$1 + 1}. ${player.name} — ${entry.$1 == 0
+                            ? 'WINNER'
+                            : entry.$1 == state.ranks.length - 1 && !state.isDraw
+                            ? 'LOSER'
+                            : '${_place(entry.$1 + 1)} PLACE'}${state.forfeitRanks.containsKey(player.color) ? ' • FORFEITED' : ''}',
+                        style: TextStyle(
+                          fontSize: isWinner ? 22 : 19,
+                          fontWeight: FontWeight.w800,
+                          color: navy,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Gotis home ${player.finishedCount}/4 • Kills ${_killsFor(player.color)}',
+                        key: ValueKey('result-stats-${player.color.name}'),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: navy,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (isWinner)
+                  const Icon(Icons.star_rounded, color: gold, size: 30),
+              ],
             ),
           );
         }),
@@ -2289,4 +2524,105 @@ class _GameScreenState extends State<GameScreen>
       ],
     ),
   );
+}
+
+/// Lightweight winner confetti for the results header. Plays once
+/// (~1.8s) and stops; with reduced motion it renders static sparkles
+/// and never animates.
+class _ResultsConfetti extends StatefulWidget {
+  const _ResultsConfetti({required this.reducedMotion, required this.colors});
+  final bool reducedMotion;
+  final List<Color> colors;
+
+  @override
+  State<_ResultsConfetti> createState() => _ResultsConfettiState();
+}
+
+class _ResultsConfettiState extends State<_ResultsConfetti>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.reducedMotion) {
+      _controller = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1800),
+      )..forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.reducedMotion || _controller == null) {
+      return CustomPaint(
+        key: const ValueKey('results-confetti-static'),
+        painter: _ConfettiPainter(progress: 0.35, colors: widget.colors),
+        size: Size.infinite,
+      );
+    }
+    return AnimatedBuilder(
+      animation: _controller!,
+      builder: (context, _) => CustomPaint(
+        key: const ValueKey('results-confetti'),
+        painter: _ConfettiPainter(
+          progress: _controller!.value,
+          colors: widget.colors,
+        ),
+        size: Size.infinite,
+      ),
+    );
+  }
+}
+
+class _ConfettiPainter extends CustomPainter {
+  _ConfettiPainter({required this.progress, required this.colors});
+  final double progress;
+  final List<Color> colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || colors.isEmpty) return;
+    final random = Random(7);
+    final fade = progress < 0.8 ? 1.0 : (1 - progress) / 0.2;
+    for (var i = 0; i < 42; i++) {
+      final xFrac = random.nextDouble();
+      final speed = 0.55 + random.nextDouble() * 0.7;
+      final offset = random.nextDouble();
+      final pieceSize = 4.0 + random.nextDouble() * 5;
+      final spin = random.nextDouble() * 6.28;
+      final color = colors[i % colors.length].withValues(alpha: 0.85 * fade);
+      final yFrac = (offset + progress * speed) % 1.15 - 0.08;
+      final x = xFrac * size.width + sin(progress * 4 + i) * 6;
+      final y = yFrac * size.height;
+      canvas.save();
+      canvas.translate(x, y);
+      canvas.rotate(spin + progress * 3);
+      final paint = Paint()..color = color;
+      if (i.isEven) {
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: Offset.zero,
+            width: pieceSize,
+            height: pieceSize * 0.55,
+          ),
+          paint,
+        );
+      } else {
+        canvas.drawCircle(Offset.zero, pieceSize / 2, paint);
+      }
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ConfettiPainter old) =>
+      old.progress != progress || old.colors != colors;
 }

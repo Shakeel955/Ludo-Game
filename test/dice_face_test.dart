@@ -226,6 +226,60 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets(
+    'Die visual size is exactly 64dp in top-row and bottom-row turns',
+    (tester) async {
+      // Owner 2026-11-29: "ai k pas dice jta h tou size chota ho jta h
+      // jab k human k pas aata h tou thora sa bra" — the die must be ONE
+      // size on both sides. getRect measures the VISUAL size (after any
+      // transform), so a scaling row would fail here.
+      final base = LudoRules.start(startingSeat: 0);
+      await pumpGame(tester, fixture: base, rollDice: () => 6);
+      final topDie = tester.getRect(find.byKey(const ValueKey('roll-die')));
+      expect(topDie.width, closeTo(dieSizeDp, 0.5));
+      expect(topDie.height, closeTo(dieSizeDp, 0.5));
+      await tester.pumpWidget(const SizedBox());
+      // Bottom-row (Yellow) turn, same screen size.
+      final yellowTurn = base.copyWith(activeSeat: 1);
+      await pumpGame(tester, fixture: yellowTurn, rollDice: () => 6);
+      final bottomDie = tester.getRect(
+        find.byKey(const ValueKey('roll-die')),
+      );
+      expect(bottomDie.width, closeTo(topDie.width, 0.5));
+      expect(bottomDie.height, closeTo(topDie.height, 0.5));
+      expect(bottomDie.width, closeTo(dieSizeDp, 0.5));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('Die paint is crisp: exact 56px paint, unscaled 64dp die', (
+    tester,
+  ) async {
+    await pumpGame(
+      tester,
+      fixture: LudoRules.start(startingSeat: 0),
+      rollDice: () => 6,
+    );
+    final paint = tester
+        .widgetList<CustomPaint>(
+          find.descendant(
+            of: find.byKey(const ValueKey('roll-die')),
+            matching: find.byType(CustomPaint),
+          ),
+        )
+        .firstWhere(
+          (p) => p.painter.runtimeType.toString().contains('DiePips'),
+        );
+    // Painted at exact widget size (no raster scaling = no blur).
+    expect(paint.size, const Size(56, 56));
+    final dieRect = tester.getRect(find.byKey(const ValueKey('roll-die')));
+    expect(dieRect.width, closeTo(dieSizeDp, 0.5));
+    expect(dieRect.height, closeTo(dieSizeDp, 0.5));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Idle die fits at 320dp width, 2.0 text scale', (
     tester,
   ) async {

@@ -109,14 +109,14 @@ void main() {
 
   // Maximum-board sizes (owner 2026-11-29): exact board px per screen
   // size, locked so the board can never silently shrink again. Width-
-  // limited sizes use pane-8 (4dp side padding each side); short
+  // limited sizes use pane-4 (2dp side padding each side); short
   // sizes are height-limited by the fixed header/rows/controls.
   for (final (size, expected) in [
-    (const Size(360, 640), 350.0), // was 321 before this change
-    (const Size(390, 844), 382.0), // was 358
-    (const Size(320, 568), 278.0), // height-limited (was 249)
-    (const Size(480, 900), 472.0), // was 448
-    (const Size(800, 600), 310.0), // Chrome landscape, height-limited
+    (const Size(360, 640), 356.0), // was 350 (321 before maximum-board)
+    (const Size(390, 844), 386.0), // was 382
+    (const Size(320, 568), 286.0), // height-limited (was 278)
+    (const Size(480, 900), 476.0), // was 472
+    (const Size(800, 600), 318.0), // Chrome landscape, height-limited
   ]) {
     testWidgets('Maximum board size at $size', (tester) async {
       await pumpGame(tester, size: size);

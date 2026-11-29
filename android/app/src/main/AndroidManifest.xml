@@ -6,7 +6,7 @@
     <!-- Voice is audio-only. Do not inherit camera capture from WebRTC. -->
     <uses-permission android:name="android.permission.CAMERA" tools:node="remove" />
     <application
-        android:label="ludo_mobile"
+        android:label="RollDice"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <!-- Official Google sample application ID; development test ads only. -->

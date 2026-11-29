@@ -240,9 +240,10 @@ void main() {
       expect(p.center.dx, inInclusiveRange(cell.col * u, (cell.col + 1) * u));
       expect(p.center.dy, inInclusiveRange(cell.row * u, (cell.row + 1) * u));
       // ...and each token shrinks below the single-token radius so the
-      // group fits the cell (columns = 2 for three tokens).
-      expect(p.radius, lessThan(u * .35));
-      expect(p.radius, closeTo(u * .35 / 2, .001));
+      // group fits the cell (columns = 2 for three tokens). Single-token
+      // radius is .44u since owner 2026-11-29 (gotis nearly fill cell).
+      expect(p.radius, lessThan(u * .44));
+      expect(p.radius, closeTo(u * .44 / 2, .001));
     }
   });
 

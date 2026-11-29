@@ -301,8 +301,9 @@ class _MainAppState extends State<MainApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     navigatorKey: navigator,
-    // G-NAME: owner uses 'ludogame' for now (2026-11-23); final brand still pending.
-    title: 'Ludo — local preview',
+    // G-NAME decided by owner 2026-11-29: display name is 'RollDice'
+    // (package/bundle IDs and the ludogame://join scheme unchanged).
+    title: 'RollDice',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       fontFamily: 'Roboto',
@@ -852,7 +853,7 @@ class _SectionMark extends StatelessWidget {
   );
 }
 
-/// FR-049 opening splash: navy background, the ludogame title and a
+/// FR-049 opening splash: navy background, the RollDice title and a
 /// gold rule — existing colours and fonts only, no new artwork. It
 /// covers Welcome briefly on cold start, then fades away. It never
 /// blocks input (IgnorePointer), so Welcome stays usable underneath.
@@ -904,7 +905,7 @@ class _SplashOverlayState extends State<_SplashOverlay> {
                   const Icon(Icons.casino_rounded, color: gold, size: 40),
                   const SizedBox(height: 12),
                   const Text(
-                    'ludogame',
+                    'RollDice',
                     style: TextStyle(
                       color: ivory,
                       fontSize: 30,
@@ -928,7 +929,7 @@ class _Welcome extends StatelessWidget {
   const _Welcome();
   @override
   Widget build(BuildContext context) => PageShell(
-    title: 'ludogame',
+    title: 'RollDice',
     brand: true,
     dark: false,
     child: LayoutBuilder(
