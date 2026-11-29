@@ -35,16 +35,17 @@ void main() {
     );
     expect(find.byKey(const ValueKey('roll-die')), findsOneWidget);
     expect(find.byKey(const ValueKey('ludo-board')), findsOneWidget);
-    // Two sixes leave two pending numbers: the card appears with the
-    // pending-number chips, still fitting 320dp at 2.0x text scale.
+    // Two sixes leave two pending numbers: the pending-number chips
+    // appear in the fixed-height slot (no card/box), still fitting
+    // 320dp at 2.0x text scale.
     await tap(tester, find.byKey(const ValueKey('roll-die')));
     await tap(tester, find.byKey(const ValueKey('roll-die')));
-    expect(find.byType(LudogameCard), findsWidgets);
+    expect(find.byType(LudogameCard), findsNothing);
     expect(find.byKey(const ValueKey('number-0')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Handoff avatar is 56dp and the reason is an info banner',
+  testWidgets('No Pass-to card on handoff; reason is small inline text',
       (tester) async {
     await openGame(
       tester,
@@ -57,13 +58,12 @@ void main() {
     // Pump through the held instant pass (tumble + hold on the die).
     await tester.pump(const Duration(milliseconds: 1600));
     expect(stateOf(tester).phase, TurnPhase.turnComplete);
-    expect(find.text('Pass to Yellow'), findsOneWidget);
-    final avatar = tester.getSize(
-      find.byKey(const ValueKey('handoff-avatar')),
-    );
-    expect(avatar.width, 56);
-    expect(avatar.height, 56);
-    expect(find.byType(LudogameInfoBanner), findsOneWidget);
+    // No Pass-to box at all (owner requirement): no card, no avatar
+    // block, no banner box — only small inline text in the fixed slot.
+    expect(find.textContaining('Pass to'), findsNothing);
+    expect(find.byKey(const ValueKey('handoff-card')), findsNothing);
+    expect(find.byKey(const ValueKey('handoff-avatar')), findsNothing);
+    expect(find.byType(LudogameInfoBanner), findsNothing);
     expect(
       find.text('Three sixes: this batch was cancelled.'),
       findsOneWidget,

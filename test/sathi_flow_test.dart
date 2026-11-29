@@ -20,7 +20,7 @@ void main() {
         tester,
         find.descendant(
           of: find.byKey(const ValueKey('match-mode')),
-          matching: find.text('Sathi Sathi'),
+          matching: find.text('Sathi 2v2'),
         ),
       );
       expect(find.text('Teams: Red + Yellow • Green + Blue'), findsOneWidget);
@@ -126,7 +126,7 @@ void main() {
       expect(rolls, 1);
       expect(stateOf(tester).active.color, PlayerColor.red);
       expect(stateOf(tester).phase, TurnPhase.turnComplete);
-      expect(find.byKey(const ValueKey('handoff-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('handoff-card')), findsNothing);
       expect(find.byKey(const ValueKey('ready-turn')), findsNothing);
       expect(find.text('Ready to roll'), findsNothing);
       expect(tester.takeException(), isNull);

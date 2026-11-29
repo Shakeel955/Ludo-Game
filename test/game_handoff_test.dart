@@ -16,7 +16,7 @@ import 'offline_flow_test.dart' show tap, openGame, stateOf, boardToken;
 /// Legal tokens grow and glow on the board, and tapping one moves it.
 void main() {
   testWidgets(
-    'Handoff card shows next player identity, status and privacy cue',
+    'Handoff shows NO Pass-to box; player rows and die carry the turn',
     (tester) async {
       await openGame(
         tester,
@@ -30,26 +30,23 @@ void main() {
       // before it applies — pump through it.
       await tester.pump(const Duration(milliseconds: 1600));
       expect(stateOf(tester).phase, TurnPhase.turnComplete);
-      expect(find.text('Pass to Yellow'), findsOneWidget);
-      expect(find.byKey(const ValueKey('handoff-card')), findsOneWidget);
-      expect(find.byKey(const ValueKey('handoff-avatar')), findsOneWidget);
-      expect(find.textContaining('0/4 home'), findsNWidgets(3));
-      expect(find.textContaining('1 kill to unlock Home'), findsNWidgets(3));
+      expect(stateOf(tester).active.name, 'Yellow');
+      // Owner requirement: NO Pass-to box at all — no card, no avatar
+      // block, no privacy cue text. The next player is shown by the
+      // player rows (status in words) and the die beside them.
+      expect(find.textContaining('Pass to'), findsNothing);
+      expect(find.byKey(const ValueKey('handoff-card')), findsNothing);
+      expect(find.byKey(const ValueKey('handoff-avatar')), findsNothing);
       expect(
         find.byKey(const ValueKey('handoff-privacy-cue')),
-        findsOneWidget,
+        findsNothing,
       );
-      expect(
-        find.text('Pass the phone to Yellow — only Yellow rolls next.'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('Pass the phone'), findsNothing);
+      expect(find.textContaining('0/4 home'), findsNWidgets(2));
+      expect(find.textContaining('1 kill to unlock Home'), findsNWidgets(2));
       // No Ready step anywhere: the die is the only roll control.
       expect(find.text('Ready to roll'), findsNothing);
       expect(find.byKey(const ValueKey('ready-turn')), findsNothing);
-      expect(
-        find.text('Tap the die beside Yellow — or tap this card — to roll.'),
-        findsOneWidget,
-      );
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       expect(stateOf(tester).active.name, 'Yellow');
       expect(stateOf(tester).phase, TurnPhase.rolling);
@@ -59,7 +56,7 @@ void main() {
   );
 
   testWidgets(
-    'Tapping the handoff card itself accepts the handoff and rolls',
+    'Tapping the die in a handoff accepts it and rolls (no card tap)',
     (tester) async {
       await openGame(
         tester,
@@ -70,8 +67,9 @@ void main() {
       }
       // Pump through the held instant pass (tumble + hold on the die).
       await tester.pump(const Duration(milliseconds: 1600));
-      expect(find.text('Pass to Yellow'), findsOneWidget);
-      await tap(tester, find.byKey(const ValueKey('handoff-card')));
+      expect(stateOf(tester).phase, TurnPhase.turnComplete);
+      expect(find.byKey(const ValueKey('handoff-card')), findsNothing);
+      await tap(tester, find.byKey(const ValueKey('roll-die')));
       expect(stateOf(tester).active.name, 'Yellow');
       expect(stateOf(tester).phase, TurnPhase.rolling);
       expect(find.byKey(const ValueKey('handoff-card')), findsNothing);
@@ -105,13 +103,12 @@ void main() {
       await tap(tester, find.byKey(const ValueKey('board-token-Y1')));
       // One pending number left: already selected, no chip to tap.
       await tap(tester, find.byKey(const ValueKey('board-token-Y1')));
-      expect(find.text('Pass to Red'), findsOneWidget);
-      expect(find.byKey(const ValueKey('handoff-avatar')), findsOneWidget);
-      expect(
-        find.text('Pass the phone to Red — only Red rolls next.'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('0/4 home'), findsNWidgets(3));
+      // No Pass-to box: the turn change shows only in the player rows.
+      expect(find.textContaining('Pass to'), findsNothing);
+      expect(find.byKey(const ValueKey('handoff-card')), findsNothing);
+      expect(find.byKey(const ValueKey('handoff-avatar')), findsNothing);
+      expect(find.textContaining('Pass the phone'), findsNothing);
+      expect(find.textContaining('0/4 home'), findsNWidgets(2));
       expect(find.text('Ready to roll'), findsNothing);
       // One die tap hands the turn to Red and rolls a 6 for them.
       await tap(tester, find.byKey(const ValueKey('roll-die')));

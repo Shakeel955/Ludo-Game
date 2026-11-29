@@ -165,17 +165,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 10));
     expect(stateOf(tester).active.color, PlayerColor.red);
     expect(stateOf(tester).phase, TurnPhase.turnComplete);
-    expect(find.text('Pass to Human'), findsOneWidget);
+    expect(find.textContaining('Pass to'), findsNothing);
     expect(find.byKey(const ValueKey('ai-no-move-banner')), findsOneWidget);
     expect(find.textContaining('has no move'), findsOneWidget);
     expect(
-      find.byKey(const ValueKey('handoff-no-move-banner')),
+      find.byKey(const ValueKey('no-move-inline')),
       findsOneWidget,
     );
     // The banner clears after its pause; the handoff stays.
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.byKey(const ValueKey('ai-no-move-banner')), findsNothing);
-    expect(find.text('Pass to Human'), findsOneWidget);
+    expect(find.textContaining('Pass to'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

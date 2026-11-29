@@ -106,7 +106,7 @@ void main() {
       // One pending number left: already selected, no chip to tap.
       await tap(tester, find.byKey(const ValueKey('board-token-Y1')));
       expect(stateOf(tester).players[1].progress[0], 1);
-      expect(find.text('Pass to Red'), findsOneWidget);
+      expect(find.textContaining('Pass to'), findsNothing);
       // No Ready button any more: one tap on the die accepts the handoff
       // and rolls for Red (a 6, so Red is still rolling for a bonus).
       await tap(tester, find.byKey(const ValueKey('roll-die')));
@@ -124,7 +124,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1600));
     expect(stateOf(tester).players[0].progress, [-1, -1, -1, -1]);
     expect(stateOf(tester).pending, isEmpty);
-    expect(find.text('Pass to Yellow'), findsOneWidget);
+    expect(find.textContaining('Pass to'), findsNothing);
     expect(tester.takeException(), isNull);
   });
   testWidgets(
@@ -153,7 +153,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1600));
       expect(stateOf(tester).active.name, 'Yellow');
       expect(stateOf(tester).phase, TurnPhase.turnComplete);
-      expect(find.text('Pass to Yellow'), findsOneWidget);
+      expect(find.textContaining('Pass to'), findsNothing);
       expect(find.text('Ready to roll'), findsNothing);
       expect(find.byKey(const ValueKey('ready-turn')), findsNothing);
       // One tap on the die accepts the handoff and rolls for Yellow.
@@ -162,7 +162,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1600));
       expect(stateOf(tester).active.name, 'Red');
       expect(stateOf(tester).phase, TurnPhase.turnComplete);
-      expect(find.text('Pass to Red'), findsOneWidget);
+      expect(find.textContaining('Pass to'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
