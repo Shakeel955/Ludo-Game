@@ -58,6 +58,12 @@ class _RoomsFake implements RoomGateway {
   Future<RoomSnapshot> confirmTeams(String id, List<String> teammates) async =>
       waiting();
   @override
+  Future<RoomSnapshot> setReady(String id, bool ready, int expectedVersion) async =>
+      waiting();
+  @override
+  Future<RoomSnapshot> startMatch(String id, {List<String>? teammates}) async =>
+      waiting();
+  @override
   Future<void> presence(String id, String operation) async {}
   @override
   Future<MatchState> action(

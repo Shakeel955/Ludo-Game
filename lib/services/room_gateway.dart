@@ -16,12 +16,17 @@ class RoomMember {
     required this.connected,
     this.avatarUrl,
     this.micOn = false,
+    this.ready = false,
   });
   final String id, username;
   final PlayerColor color;
   final bool connected;
   final String? avatarUrl;
   final bool micOn;
+
+  /// FR-015/016: human Ready state in a waiting private room. The
+  /// host cannot start until every human member is Ready.
+  final bool ready;
 }
 
 class RoomSnapshot {
@@ -36,9 +41,14 @@ class RoomSnapshot {
     this.state,
     this.deadline,
     this.serverTime,
+    this.roomVersion = 0,
   });
   final String id, code, hostId;
   final int count;
+
+  /// Server room version, sent back as expectedVersion on Ready
+  /// toggles so a stale lobby cannot overwrite a newer state.
+  final int roomVersion;
   final MatchMode mode;
   final List<RoomMember> members;
   final String? matchId;
@@ -56,6 +66,7 @@ class RoomSnapshot {
     state: next,
     // The next fetch supplies the authoritative deadline for this version.
     serverTime: serverTime,
+    roomVersion: roomVersion,
   );
   factory RoomSnapshot.fromJson(Map<String, dynamic> data) {
     final room = data['room'] as Map;
@@ -77,6 +88,7 @@ class RoomSnapshot {
             connected: m['connected'] == true,
             avatarUrl: m['avatarUrl'] as String?,
               micOn: m['mic_on'] == true && m['connected'] == true,
+            ready: m['is_ready'] == true,
           ),
         ),
       ),
@@ -92,6 +104,7 @@ class RoomSnapshot {
       serverTime: data['serverTime'] is String
           ? DateTime.parse(data['serverTime'] as String)
           : null,
+      roomVersion: room['version'] is int ? room['version'] as int : 0,
     );
   }
 }
@@ -102,6 +115,8 @@ abstract class RoomGateway {
   Future<RoomSnapshot> create(int count, MatchMode mode);
   Future<RoomSnapshot> join(String code);
   Future<RoomSnapshot> get(String id);
+  Future<RoomSnapshot> setReady(String id, bool ready, int expectedVersion);
+  Future<RoomSnapshot> startMatch(String id, {List<String>? teammates});
   Future<RoomSnapshot> confirmTeams(String id, List<String> teammates);
   Future<void> presence(String id, String operation);
   Future<MatchState> action(
@@ -148,6 +163,21 @@ class SupabaseRooms implements RoomGateway {
   @override
   Future<RoomSnapshot> get(String id) =>
       _snapshot({'operation': 'get', 'roomId': id});
+  @override
+  Future<RoomSnapshot> setReady(String id, bool ready, int expectedVersion) =>
+      _snapshot({
+        'operation': 'setReady',
+        'roomId': id,
+        'ready': ready,
+        'expectedVersion': expectedVersion,
+      });
+  @override
+  Future<RoomSnapshot> startMatch(String id, {List<String>? teammates}) =>
+      _snapshot({
+        'operation': 'start',
+        'roomId': id,
+        'teammates': ?teammates,
+      });
   @override
   Future<RoomSnapshot> confirmTeams(String id, List<String> teammates) =>
       _snapshot({
@@ -320,6 +350,51 @@ class RoomSession extends ChangeNotifier {
       _publish(await gateway.confirmTeams(snapshot.id, teammates));
     } catch (_) {
       if (!_disposed) error = 'Could not confirm teams. Please retry.';
+    } finally {
+      if (!_disposed) {
+        busy = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// FR-015/016: toggle own Ready state (version-checked server-side).
+  Future<void> setReady(bool ready) async {
+    if (busy) return;
+    busy = true;
+    notifyListeners();
+    try {
+      _publish(
+        await gateway.setReady(snapshot.id, ready, snapshot.roomVersion),
+      );
+    } catch (_) {
+      if (!_disposed) {
+        error = 'Could not update Ready. Refreshing the room.';
+      }
+      await refresh();
+    } finally {
+      if (!_disposed) {
+        busy = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// FR-016: host-only start; the server rejects it until the room is
+  /// full and every human is Ready.
+  Future<void> startMatch({List<String>? teammates}) async {
+    if (busy) return;
+    busy = true;
+    notifyListeners();
+    try {
+      _publish(
+        await gateway.startMatch(snapshot.id, teammates: teammates),
+      );
+    } catch (_) {
+      if (!_disposed) {
+        error = 'Could not start yet. Everyone must be Ready first.';
+      }
+      await refresh();
     } finally {
       if (!_disposed) {
         busy = false;

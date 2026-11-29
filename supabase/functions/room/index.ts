@@ -5,7 +5,7 @@ import {publicProfiles} from '../_shared/public_profiles.ts';
 
 type Player = {color: string; name: string; progress: number[]; assistanceUnlocked: boolean};
 type State = {players: Player[]; activeSeat: number; mode: string; version: number; phase: string; forfeitRanks: Record<string,number>};
-type Member = {user_id: string; color: string; join_order: number; connected: boolean; disconnected_at: string | null};
+type Member = {user_id: string; color: string; join_order: number; connected: boolean; disconnected_at: string | null; is_ready: boolean};
 type Room = {id: string; code: string; host_id: string; player_count: number; mode: string; status: string; version: number};
 type Match = {id: string; state: State; version: number; action_deadline: string | null};
 declare global { var ludoCommand: (json: string) => string; }
@@ -24,7 +24,7 @@ function moveOwner(state: State) {
 async function snapshot(service: Service, id: string, user: string) {
   const rooms: Room[] = await service.request(`/rest/v1/rooms?id=eq.${id}&select=*`);
   if (!rooms[0] || rooms[0].status === 'closed') throw new ApiError(404,'ROOM_UNAVAILABLE');
-  const members: Member[] = await service.request(`/rest/v1/room_members?room_id=eq.${id}&left_at=is.null&order=join_order&select=user_id,color,join_order,connected,disconnected_at,mic_on`);
+  const members: Member[] = await service.request(`/rest/v1/room_members?room_id=eq.${id}&left_at=is.null&order=join_order&select=user_id,color,join_order,connected,disconnected_at,mic_on,is_ready`);
   if (!members.some(m=>m.user_id===user)) throw new ApiError(403,'NOT_A_MEMBER');
   const games: Match[] = await service.request(`/rest/v1/matches?room_id=eq.${id}&select=id,state,version,action_deadline`);
   const profiles = await publicProfiles(service,members.map(m=>m.user_id));
@@ -127,14 +127,31 @@ export async function handle(request: Request) {
     }
     if (typeof id!=='string' || !uuid.test(id)) throw new ApiError(400,'INVALID_ROOM');
     if (['roll','move','forfeit'].includes(String(operation))) return reply({state:await action(service,user,id,input)});
-    if (!['create','join','get','resume','heartbeat','disconnect','leave','confirmTeams'].includes(String(operation))) throw new ApiError(400,'INVALID_OPERATION');
+    if (!['create','join','get','resume','heartbeat','disconnect','leave','confirmTeams','setReady','start'].includes(String(operation))) throw new ApiError(400,'INVALID_OPERATION');
     if (['heartbeat','disconnect','leave'].includes(String(operation))) {
       await service.request('/rest/v1/rpc/room_presence',{method:'POST',body:JSON.stringify({p_room:id,p_user:user,p_operation:operation})});
       if (operation==='leave') return reply({left:true});
     }
+    if (operation==='setReady') {
+      // FR-015/016 (SRS set_ready): a current human member toggles
+      // their own Ready state while the room is waiting. Version-
+      // checked in the RPC; the snapshot below carries the new state.
+      if (typeof input.ready!=='boolean' || !Number.isInteger(input.expectedVersion)) throw new ApiError(400,'INVALID_ACTION');
+      await service.request('/rest/v1/rpc/set_room_ready',{method:'POST',body:JSON.stringify({
+        p_room:id,p_user:user,p_ready:input.ready,p_expected:input.expectedVersion,
+      })});
+      return reply(await snapshot(service,id,user));
+    }
     let current = await snapshot(service,id,user);
-    if (current.room.status==='waiting' && current.members.length===current.room.player_count &&
-        (current.room.mode==='individual' || operation==='confirmTeams')) {
+    if (operation==='start' || operation==='confirmTeams') {
+      // FR-016 (SRS start_match): only the host starts, only when the
+      // room is full and every human is Ready. confirmTeams is the
+      // Sathi spelling of the same start (teammates pick the teams).
+      // There is no auto-start on join any more.
+      if (current.room.status!=='waiting') throw new ApiError(409,'MATCH_ALREADY_STARTED');
+      if (user!==current.room.host_id) throw new ApiError(403,'HOST_REQUIRED');
+      if (current.members.length!==current.room.player_count) throw new ApiError(409,'ROOM_NOT_FULL');
+      if (!current.members.every(m=>m.is_ready)) throw new ApiError(409,'NOT_READY');
       await begin(service,current.room,current.members,user,input.teammates);
       current = await snapshot(service,id,user);
     }

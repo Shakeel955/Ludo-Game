@@ -437,26 +437,54 @@ class _LobbyState extends State<_Lobby> with WidgetsBindingObserver {
                             ],
                           ),
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: member.connected
-                                ? const Color(0xFFE6F4EA)
-                                : const Color(0xFFF6EEDD),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: gold),
-                          ),
-                          child: Text(
-                            member.connected ? 'Connected' : 'Reserved',
-                            style: const TextStyle(
-                              color: navy,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: member.connected
+                                    ? const Color(0xFFE6F4EA)
+                                    : const Color(0xFFF6EEDD),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: gold),
+                              ),
+                              child: Text(
+                                member.connected ? 'Connected' : 'Reserved',
+                                style: const TextStyle(
+                                  color: navy,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ),
-                          ),
+                            const SizedBox(height: 6),
+                            Container(
+                              key: ValueKey('ready-${member.id}'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: member.ready
+                                    ? const Color(0xFFD9EBD9)
+                                    : const Color(0xFFF1EDE2),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: gold),
+                              ),
+                              child: Text(
+                                member.ready ? 'Ready' : 'Not ready',
+                                style: const TextStyle(
+                                  color: navy,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -469,10 +497,52 @@ class _LobbyState extends State<_Lobby> with WidgetsBindingObserver {
                     'Reconnecting… Your reserved seat is held for up to 90 seconds.',
                   ),
                 ),
-              if (room.mode == MatchMode.individual)
-                const LudogameInfoBanner(
-                  'The match starts automatically when every required player joins.',
-                ),
+              Builder(
+                builder: (context) {
+                  final me = room.members.where(
+                    (m) => m.id == session.gateway.userId,
+                  );
+                  final myReady = me.isNotEmpty && me.first.ready;
+                  final full = room.members.length == room.count;
+                  final allReady =
+                      full && room.members.every((m) => m.ready);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      FilledButton.icon(
+                        key: const ValueKey('toggle-ready'),
+                        onPressed: session.busy
+                            ? null
+                            : () => session.setReady(!myReady),
+                        icon: Icon(
+                          myReady ? Icons.check_circle : Icons.circle_outlined,
+                        ),
+                        label: Text(
+                          myReady ? 'Ready — tap to undo' : "I'm Ready",
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (room.mode == MatchMode.individual) ...[
+                        if (host)
+                          FilledButton.icon(
+                            key: const ValueKey('start-match'),
+                            onPressed: allReady && !session.busy
+                                ? () => session.startMatch()
+                                : null,
+                            icon: const Icon(Icons.play_arrow),
+                            label: const Text('Start Match'),
+                          ),
+                        const SizedBox(height: 12),
+                        LudogameInfoBanner(
+                          allReady
+                              ? 'Everyone is Ready. The host can start the match.'
+                              : 'The match starts when every player is Ready and the host taps Start.',
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              ),
               if (room.mode == MatchMode.sathi) ...[
                 const SizedBox(height: 12),
                 const LudogameInfoBanner('Teams: Red + Yellow • Green + Blue'),
@@ -508,11 +578,19 @@ class _LobbyState extends State<_Lobby> with WidgetsBindingObserver {
                         red != null &&
                             yellow != null &&
                             red != yellow &&
+                            room.members.every((m) => m.ready) &&
                             !session.busy
                         ? () => session.confirmTeams([red!, yellow!])
                         : null,
                     child: const Text('Confirm Teams & Start'),
                   ),
+                  if (!room.members.every((m) => m.ready))
+                    const Padding(
+                      padding: EdgeInsets.only(top: 12),
+                      child: LudogameInfoBanner(
+                        'Every player must be Ready before the host can start.',
+                      ),
+                    ),
                 ] else
                   const Padding(
                     padding: EdgeInsets.only(top: 12),

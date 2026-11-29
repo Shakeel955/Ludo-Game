@@ -80,6 +80,12 @@ class _RoomFixture implements RoomGateway {
   @override
   Future<RoomSnapshot> confirmTeams(String id, List<String> teammates) async =>
       snapshot;
+  @override
+  Future<RoomSnapshot> setReady(String id, bool ready, int expectedVersion) async =>
+      snapshot;
+  @override
+  Future<RoomSnapshot> startMatch(String id, {List<String>? teammates}) async =>
+      snapshot;
 }
 
 class _Communication implements MatchCommunication {

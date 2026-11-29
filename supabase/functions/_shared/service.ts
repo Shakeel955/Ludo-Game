@@ -20,7 +20,7 @@ export class Service {
       const error = await response.json().catch(() => ({}));
       const allowed = ['ALREADY_IN_ROOM','ROOM_UNAVAILABLE','MATCH_ALREADY_STARTED','ROOM_FULL',
         'STALE_VERSION','ACTION_ID_REUSED','NOT_EXPIRED','NOT_A_MEMBER','ACTION_EXPIRED',
-        'STALE_ROOM','HOST_REQUIRED','ROOM_NOT_FULL','STALE_PROFILE','STALE_REPORT','RECONNECT_EXPIRED',
+        'STALE_ROOM','HOST_REQUIRED','ROOM_NOT_FULL','NOT_READY','STALE_PROFILE','STALE_REPORT','RECONNECT_EXPIRED',
         // admin_change_role raises STALE_ROLE on a version conflict
         // (202611240002_admin_sanctions.sql); without this entry the
         // specific code was masked as SERVICE_UNAVAILABLE (AT-ADM-15).
