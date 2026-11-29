@@ -17,6 +17,11 @@ import '../core/rules/match_state.dart';
 ///   fill only fills requested HUMAN seats.
 /// - Individual and Sathi requests are never mixed (SRS §4.5).
 ///
+/// Sathi friend consent is MUTUAL-ENQUEUE (mirrors the server): a
+/// ticket naming a friend can only be matched when that friend also
+/// holds an active searching ticket naming the inviter back. A
+/// one-sided invite stays searching and never seats the friend.
+///
 /// This service holds tickets in memory and pairs compatible tickets with
 /// [tryMatch]. It knows nothing about the network: the live backend is a
 /// separate edge function (supabase/functions/matchmaking/index.ts, source
@@ -41,9 +46,11 @@ class MatchmakingRequest {
   final int humanSeats;
   final int aiSeats;
 
-  /// Sathi only: an invited friend already in the party. The friend stays
+  /// Sathi only: an invited friend for the party. The friend stays
   /// on the inviter's team (FR-011); matchmaking fills only the remaining
   /// requested HUMAN seats, never the friend's seat and never an AI seat.
+  /// Consent is mutual-enqueue: the party can only match once the
+  /// friend also holds an active ticket naming the inviter back.
   final String? friendId;
   final String? friendName;
 
@@ -343,25 +350,74 @@ class MatchmakingService {
 
   List<MatchedGame> _matchSathi(List<MatchmakingTicket> group) {
     final formed = <MatchedGame>[];
-    // A Sathi match needs exactly 4 humans: parties of 2 (inviter +
-    // invited friend, kept together) and/or solo players. Greedily take
-    // the earliest tickets that fit without splitting a party.
+    // A Sathi match needs exactly 4 humans: mutual parties of 2 (both
+    // players enqueued naming each other — see _sathiUnits) and/or
+    // solo players. Pack units into two teams of 2 without splitting
+    // a party; one-sided invites never form a unit.
     while (true) {
-      final members = <MatchmakingTicket>[];
-      var humans = 0;
-      for (final ticket in group) {
-        if (humans + ticket.request.partySize > 4) continue;
-        members.add(ticket);
-        humans += ticket.request.partySize;
-        if (humans == 4) break;
-      }
-      if (humans != 4) break;
-      for (final ticket in members) {
+      final packed = _packSathi(_sathiUnits(group));
+      if (packed == null) break;
+      final (teamA, teamB) = packed;
+      for (final ticket in [...teamA, ...teamB]) {
         group.remove(ticket);
       }
-      formed.add(_formSathiMatch(members));
+      formed.add(_formSathiMatch(teamA, teamB));
     }
     return formed;
+  }
+
+  /// Groups Sathi tickets into matchable units under mutual-enqueue
+  /// consent: a ticket naming a friend pairs only with that friend's
+  /// own searching ticket naming the inviter back (unit of 2); a
+  /// one-sided invite is excluded until the friend enqueues; a ticket
+  /// without a friend is a solo unit of 1. Units keep the arrival
+  /// order of their earliest ticket.
+  List<List<MatchmakingTicket>> _sathiUnits(
+    List<MatchmakingTicket> tickets,
+  ) {
+    final units = <List<MatchmakingTicket>>[];
+    final used = <String>{};
+    for (final ticket in tickets) {
+      if (used.contains(ticket.id)) continue;
+      final friendId = ticket.request.friendId;
+      if (friendId == null) {
+        units.add([ticket]);
+        used.add(ticket.id);
+        continue;
+      }
+      MatchmakingTicket? partner;
+      for (final other in tickets) {
+        if (other.id != ticket.id &&
+            !used.contains(other.id) &&
+            other.playerId == friendId &&
+            other.request.friendId == ticket.playerId) {
+          partner = other;
+          break;
+        }
+      }
+      if (partner == null) continue; // friend has not consented yet
+      units.add([ticket, partner]);
+      used.addAll([ticket.id, partner.id]);
+    }
+    return units;
+  }
+
+  /// Packs units into two teams of exactly 2 without splitting a
+  /// party: each unit joins Team A while it fits, else Team B while
+  /// it fits, else it stays queued. Null when no full 2v2 exists.
+  (List<MatchmakingTicket>, List<MatchmakingTicket>)? _packSathi(
+    List<List<MatchmakingTicket>> units,
+  ) {
+    final teamA = <MatchmakingTicket>[];
+    final teamB = <MatchmakingTicket>[];
+    for (final unit in units) {
+      if (teamA.length + unit.length <= 2) {
+        teamA.addAll(unit);
+      } else if (teamB.length + unit.length <= 2) {
+        teamB.addAll(unit);
+      }
+    }
+    return teamA.length == 2 && teamB.length == 2 ? (teamA, teamB) : null;
   }
 
   MatchedGame _formMatch({
@@ -380,15 +436,18 @@ class MatchmakingService {
     return game;
   }
 
-  MatchedGame _formSathiMatch(List<MatchmakingTicket> members) {
+  MatchedGame _formSathiMatch(
+    List<MatchmakingTicket> teamA,
+    List<MatchmakingTicket> teamB,
+  ) {
     final game = MatchedGame(
       id: _newId(),
       mode: MatchMode.sathi,
       seatCount: 4,
-      seats: _assignSathiSeats(members),
+      seats: _assignSathiSeats(teamA, teamB),
       createdAt: _clock(),
     );
-    _assign(game, members);
+    _assign(game, [...teamA, ...teamB]);
     return game;
   }
 
@@ -436,27 +495,23 @@ class MatchmakingService {
     return seats;
   }
 
-  /// Sathi: the earliest party (or first two solos) is Team A (Red +
-  /// Yellow); the rest are Team B (Green + Blue). A friend party is never
-  /// split across teams (FR-011), and no AI seat exists (FR-017).
-  List<MatchedSeat> _assignSathiSeats(List<MatchmakingTicket> members) {
-    // Expand tickets into players, keeping each party together and in
-    // arrival order: inviter first, then the invited friend.
-    final players = <({String id, String name, bool isFriend})>[];
-    for (final ticket in members) {
-      players.add((id: ticket.playerId, name: ticket.displayName, isFriend: false));
-      final request = ticket.request;
-      if (request.friendId != null) {
-        players.add((
-          id: request.friendId!,
-          name: request.friendName ?? 'Friend',
-          isFriend: true,
-        ));
+  /// Sathi: Team A (Red + Yellow) and Team B (Green + Blue) come from
+  /// [_packSathi], so a mutual party is never split across teams
+  /// (FR-011) and no AI seat exists (FR-017). In a mutual party the
+  /// later-arriving ticket owner is the invited friend.
+  List<MatchedSeat> _assignSathiSeats(
+    List<MatchmakingTicket> teamA,
+    List<MatchmakingTicket> teamB,
+  ) {
+    final members = [...teamA, ...teamB];
+    bool isFriend(MatchmakingTicket ticket) {
+      final self = members.indexOf(ticket);
+      for (var i = 0; i < self; i++) {
+        if (members[i].request.friendId == ticket.playerId) return true;
       }
+      return false;
     }
-    // Team A is the first two players in arrival order: that is the
-    // earliest party when one exists, else the first two solos.
-    // Team A takes Red + Yellow, Team B takes Green + Blue (SRS §4.4).
+
     const teamColors = [
       PlayerColor.red,
       PlayerColor.yellow,
@@ -465,13 +520,13 @@ class MatchmakingService {
     ];
     const teams = [0, 0, 1, 1];
     final seats = <MatchedSeat>[
-      for (var i = 0; i < players.length; i++)
+      for (var i = 0; i < members.length; i++)
         MatchedSeat(
-          playerId: players[i].id,
-          displayName: players[i].name,
+          playerId: members[i].playerId,
+          displayName: members[i].displayName,
           color: teamColors[i],
           team: teams[i],
-          isFriendParty: players[i].isFriend,
+          isFriendParty: isFriend(members[i]),
         ),
     ];
     seats.sort((a, b) => a.color.index.compareTo(b.color.index));

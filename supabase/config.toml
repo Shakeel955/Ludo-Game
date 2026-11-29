@@ -1,0 +1,38 @@
+# Supabase project configuration (deploy-safety settings only).
+#
+# SOURCE ONLY — no project is linked or deployed yet. Applying this file
+# needs the owner's live Supabase project (G-TECH/G-BACKEND signoff).
+# No keys or secrets belong in this file; credentials live in the Edge
+# runtime environment only (see .env.example for variable names).
+#
+# Scheduler (timers): the `timers` function must be invoked periodically
+# by an external scheduler (e.g. Supabase Cron / pg_cron + pg_net, or any
+# HTTPS scheduler) with header `Authorization: Bearer <INTERNAL_JOB_TOKEN>`.
+# A live cron job cannot be created from this repo without a project;
+# see docs/DEPLOY_RUNBOOK.md for the exact setup steps.
+
+[functions.account]
+verify_jwt = true
+
+[functions.admin]
+verify_jwt = true
+
+[functions.communication]
+verify_jwt = true
+
+[functions.matchmaking]
+verify_jwt = true
+
+[functions.profile]
+verify_jwt = true
+
+[functions.room]
+verify_jwt = true
+
+# timers authenticates with the shared INTERNAL_JOB_TOKEN header, not a
+# user JWT (see supabase/functions/timers/index.ts). With the gateway's
+# default verify_jwt = true every scheduler call would be rejected with
+# 401 before the function runs, so JWT verification is disabled here and
+# the function itself enforces the internal token (401/503 otherwise).
+[functions.timers]
+verify_jwt = false

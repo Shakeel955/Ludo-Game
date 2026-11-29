@@ -254,9 +254,11 @@ Deno.test('Timer worker does not swallow non-409 commit failures', async () => {
   await withToken(TOKEN, async () => {
     await withFake({matches: [{id: MATCH_EXPIRED, state: freshState(), version: 0, action_deadline: past()}]},
       async (fake) => {
-        // INVALID_TRANSITION is not in the 409 allow-list, so the service
-        // layer surfaces it as 503 and the worker must propagate it.
-        fake.setForceCommitError('INVALID_TRANSITION');
+        // An unknown commit failure is not in any allow-list, so the
+        // service layer surfaces it as 503 and the worker must propagate
+        // it. (INVALID_TRANSITION used to serve as the example here; it
+        // now surfaces as its real 400 code — see error_codes_test.ts.)
+        fake.setForceCommitError('INTERNAL_BOOM');
         const res = await timers(timersReq(TOKEN));
         assert(res.status === 503, `non-409 failure: ${res.status}`);
         assert((await res.json() as {code?: string}).code === 'SERVICE_UNAVAILABLE');

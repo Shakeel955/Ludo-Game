@@ -103,11 +103,26 @@ export async function handle(request: Request) {
       if (![2,3,4].includes(Number(input.playerCount)) ||
           !['individual','sathi'].includes(String(input.mode)) ||
           (input.mode==='sathi' && input.playerCount!==4)) throw new ApiError(400,'INVALID_ROOM');
-      id = await service.request('/rest/v1/rpc/create_private_room',{method:'POST',body:JSON.stringify({
-        p_user:user,p_code:roomCode(),p_count:input.playerCount,p_mode:input.mode,
-      })});
+      // ADM-FR-014/028: a suspended player cannot create or join rooms.
+      await service.assertNotSanctioned(user,['suspension']);
+      // Room codes are random 6-char strings; a collision with an
+      // existing room surfaces as CODE_COLLISION (unique violation on
+      // rooms.code). Retry with a fresh code up to 3 attempts total —
+      // any other error (PROFILE_NOT_FOUND, ALREADY_IN_ROOM, ...) is
+      // final and propagates immediately.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          id = await service.request('/rest/v1/rpc/create_private_room',{method:'POST',body:JSON.stringify({
+            p_user:user,p_code:roomCode(),p_count:input.playerCount,p_mode:input.mode,
+          })});
+          break;
+        } catch (error) {
+          if (!(error instanceof ApiError && error.code === 'CODE_COLLISION') || attempt >= 2) throw error;
+        }
+      }
     } else if (operation==='join') {
       if (typeof input.code!=='string' || !/^[A-Z0-9]{6}$/.test(input.code)) throw new ApiError(400,'INVALID_CODE');
+      await service.assertNotSanctioned(user,['suspension']);
       id = await service.request('/rest/v1/rpc/join_private_room',{method:'POST',body:JSON.stringify({p_user:user,p_code:input.code})});
     }
     if (typeof id!=='string' || !uuid.test(id)) throw new ApiError(400,'INVALID_ROOM');

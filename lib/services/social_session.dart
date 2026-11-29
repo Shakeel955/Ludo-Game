@@ -11,13 +11,10 @@ class SocialSession extends ChangeNotifier {
         transport ??
         LiveKitAudio(
           onDisconnected: () {
-            if (!_disposed) {
-              _connected = false;
-              micOn = false;
-              speakerOn = false;
-              notice = 'Voice disconnected. Tap a voice control to reconnect.';
-              notifyListeners();
-            }
+            // Fire-and-forget: bounded auto-reconnect runs in the
+            // background while the match is live (see
+            // handleVoiceDisconnected); gameplay is never blocked.
+            unawaited(handleVoiceDisconnected());
           },
         );
     _blockChanges = gateway?.watchBlocks().listen((_) => refreshMutedIds());
@@ -65,6 +62,57 @@ class SocialSession extends ChangeNotifier {
 
   void _notify() {
     if (!_disposed) notifyListeners();
+  }
+
+  /// Transport dropped mid-match. When voice was in use (mic or
+  /// speaker on) and the session is still live, re-fetch a fresh grant
+  /// and reconnect with bounded retries ([VoiceReconnector]), then
+  /// restore the pre-drop mic/speaker state. When voice was not in
+  /// use, or every attempt fails, fall back to the manual notice.
+  /// Public so tests can drive it with a fake transport (the real
+  /// LiveKit callback only exists on the production transport).
+  Future<void> handleVoiceDisconnected() async {
+    if (_disposed) return;
+    final wasMic = micOn;
+    final wasSpeaker = speakerOn;
+    _connected = false;
+    if (gateway == null || (!wasMic && !wasSpeaker)) {
+      micOn = false;
+      speakerOn = false;
+      notice = 'Voice disconnected. Tap a voice control to reconnect.';
+      _notify();
+      return;
+    }
+    notice = 'Voice disconnected. Reconnecting…';
+    _notify();
+    final generation = _generation;
+    final reconnector = VoiceReconnector(
+      transport: voice,
+      fetchGrant: () => gateway!.voice(),
+      // Still live only while this session generation is current and
+      // the player still wants voice; closeVoice()/dispose() bump the
+      // generation / set _disposed and stop the loop.
+      isLive: () =>
+          !_disposed && generation == _generation && (micOn || speakerOn),
+    );
+    final reconnected = await reconnector.reconnect();
+    if (_disposed || generation != _generation) return;
+    if (reconnected) {
+      _connected = true;
+      try {
+        if (wasMic) await voice.microphone(true);
+        if (wasSpeaker) await voice.speaker(true);
+      } catch (_) {
+        // Connected again; a failed restore leaves that control off
+        // until the player taps it — gameplay/chat are unaffected.
+      }
+      notice = 'Voice reconnected.';
+    } else {
+      micOn = false;
+      speakerOn = false;
+      notice = 'Voice disconnected. Tap a voice control to reconnect.';
+    }
+    _notify();
   }
 
   Future<void> toggleMic() async {

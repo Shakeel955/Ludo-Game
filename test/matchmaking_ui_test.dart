@@ -64,11 +64,24 @@ class FakeMatchmakingGateway implements MatchmakingGateway {
 }
 
 /// A real Sathi match formed by the service, for the matched-state test.
+/// Mutual-enqueue: the invited friend holds a ticket naming 'me' back.
 MatchedGame sathiMatch() {
   final service = MatchmakingService(
     clock: () => DateTime.utc(2026, 11, 24, 21, 0),
   );
   service.createTicket(playerId: 'me', displayName: 'Shakeel', request: sathiParty);
+  service.createTicket(
+    playerId: 'friend-1',
+    displayName: 'Adeel',
+    request: const MatchmakingRequest(
+      mode: MatchMode.sathi,
+      seatCount: 4,
+      humanSeats: 4,
+      aiSeats: 0,
+      friendId: 'me',
+      friendName: 'Shakeel',
+    ),
+  );
   service.createTicket(playerId: 'c', displayName: 'C', request: sathiSolo);
   service.createTicket(playerId: 'd', displayName: 'D', request: sathiSolo);
   return service.tryMatch().single;

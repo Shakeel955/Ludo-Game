@@ -12,6 +12,56 @@ abstract class VoiceTransport {
   Future<void> close();
 }
 
+/// Bounded voice reconnection after a transport drop: re-fetches a
+/// FRESH [VoiceGrant] on every attempt (LiveKit tokens are short-lived,
+/// so reusing the old grant would fail) and reconnects the transport,
+/// up to [maxAttempts] tries with doubling backoff. Stops as soon as
+/// [isLive] reports the match/session no longer wants voice, so a
+/// reconnect never resurrects voice after the player left the match
+/// or turned voice off. The [delay] is injectable for tests.
+class VoiceReconnector {
+  VoiceReconnector({
+    required this.transport,
+    required this.fetchGrant,
+    required this.isLive,
+    this.maxAttempts = 3,
+    this.baseDelay = const Duration(seconds: 1),
+    Future<void> Function(Duration)? delay,
+  }) : delay = delay ?? Future<void>.delayed;
+  final VoiceTransport transport;
+  final Future<VoiceGrant> Function() fetchGrant;
+  final bool Function() isLive;
+  final int maxAttempts;
+  final Duration baseDelay;
+  final Future<void> Function(Duration) delay;
+  bool _running = false;
+  bool get running => _running;
+
+  /// Runs the bounded retry loop. Returns true when reconnected.
+  /// A second call while one is already running returns false at once.
+  Future<bool> reconnect() async {
+    if (_running) return false;
+    _running = true;
+    try {
+      for (var attempt = 0; attempt < maxAttempts; attempt++) {
+        if (!isLive()) return false;
+        if (attempt > 0) await delay(baseDelay * (1 << (attempt - 1)));
+        if (!isLive()) return false;
+        try {
+          final grant = await fetchGrant();
+          await transport.connect(grant);
+          return true;
+        } catch (_) {
+          // Fresh grant next attempt; bounded by maxAttempts.
+        }
+      }
+      return false;
+    } finally {
+      _running = false;
+    }
+  }
+}
+
 class LiveKitAudio implements VoiceTransport {
   lk.Room? _room;
   lk.EventsListener<lk.RoomEvent>? _events;

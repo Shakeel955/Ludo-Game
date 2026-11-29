@@ -19,8 +19,19 @@
 // with the same rules as lib/services/matchmaking_service.dart —
 // Individual fills the exact requested AI seats with server bots, Sathi
 // keeps a friend party on one team and fills only requested HUMAN seats.
-// A ticket is assigned to at most one match: matching only ever updates
-// tickets still in status 'searching'.
+// A ticket is assigned to at most one match: formMatch claims tickets
+// with a single atomic UPDATE ... WHERE status='searching' RETURNING
+// and aborts (releasing any partial claim) unless every ticket was
+// claimed, so two concurrent matcher runs can never double-book a
+// player or form two matches from the same tickets.
+//
+// Sathi friend consent is MUTUAL-ENQUEUE: a ticket naming a friend
+// (friendId) can only be matched when that friend also holds an active
+// searching ticket naming the inviter back. A one-sided invite never
+// forms a match, and the bridge RPC (202611290001) re-checks that
+// every human seat owns a matched ticket before creating any
+// room_members row — an invited friend who never enqueued is never
+// seated without consent.
 //
 // Bridge (202611280001_matchmaking_bridge.sql): once a match forms, the
 // function builds the engine start state (same construction as the room
@@ -82,8 +93,6 @@ async function ticketById(service: Service, id: string, user: string): Promise<T
   return rows[0];
 }
 
-function partySize(t: Ticket): number { return t.friend_id === null ? 1 : 2; }
-
 function individualSeats(members: Ticket[], aiSeats: number): Seat[] {
   const seats: Seat[] = members.map((m, i) => ({
     user_id: m.user_id, color: colors[i], team: null, is_ai: false, is_friend: false}));
@@ -94,19 +103,61 @@ function individualSeats(members: Ticket[], aiSeats: number): Seat[] {
   return seats.sort((a,b) => colors.indexOf(a.color) - colors.indexOf(b.color));
 }
 
-function sathiSeats(members: Ticket[]): Seat[] {
-  // Expand in arrival order, inviter first then the invited friend, so a
-  // party is never split. Team A (first two players) takes Red + Yellow,
-  // Team B takes Green + Blue (SRS §4.4).
-  const players: {user_id: string; is_friend: boolean}[] = [];
-  for (const m of members) {
-    players.push({user_id: m.user_id, is_friend: false});
-    if (m.friend_id !== null) players.push({user_id: m.friend_id, is_friend: true});
+// Groups Sathi tickets into matchable units under mutual-enqueue
+// consent: a ticket naming a friend pairs only with that friend's own
+// searching ticket naming the inviter back (unit of 2); a one-sided
+// invite is unconsented and excluded until the friend enqueues; a
+// ticket without a friend is a solo unit of 1. Units keep arrival
+// order of their earliest ticket.
+function sathiUnits(tickets: Ticket[]): Ticket[][] {
+  const units: Ticket[][] = [];
+  const used = new Set<string>();
+  for (const t of tickets) {
+    if (used.has(t.id)) continue;
+    if (t.friend_id === null) {
+      units.push([t]);
+      used.add(t.id);
+      continue;
+    }
+    const partner = tickets.find((x) =>
+      x.id !== t.id && !used.has(x.id) &&
+      x.user_id === t.friend_id && x.friend_id === t.user_id);
+    if (!partner) continue; // friend has not consented (no mutual ticket)
+    units.push([t, partner]);
+    used.add(t.id);
+    used.add(partner.id);
   }
+  return units;
+}
+
+// Packs units into two teams of exactly 2 without splitting a party:
+// each unit joins Team A while it fits, else Team B while it fits,
+// else it stays queued. Returns null when no full 2v2 can be formed.
+function packSathi(units: Ticket[][]): {teamA: Ticket[]; teamB: Ticket[]} | null {
+  const teamA: Ticket[] = [];
+  const teamB: Ticket[] = [];
+  for (const unit of units) {
+    if (teamA.length + unit.length <= 2) teamA.push(...unit);
+    else if (teamB.length + unit.length <= 2) teamB.push(...unit);
+  }
+  return teamA.length === 2 && teamB.length === 2 ? {teamA, teamB} : null;
+}
+
+function sathiSeats(teamA: Ticket[], teamB: Ticket[]): Seat[] {
+  // Team A takes Red + Yellow, Team B takes Green + Blue (SRS §4.4).
+  // In a mutual party the later-arriving ticket owner is the invited
+  // friend (is_friend); solos are never flagged.
+  const members = [...teamA, ...teamB];
+  // Index-based (not timestamp-based) so equal created_at values can
+  // never flag both or neither party member.
+  const isFriend = (t: Ticket) => {
+    const self = members.indexOf(t);
+    return members.some((x, i) => i < self && x.friend_id === t.user_id);
+  };
   const teamColors = ['red','yellow','green','blue'];
-  const teams = [0,0,1,1];
-  return players.map((p, i) => ({
-    user_id: p.user_id, color: teamColors[i], team: teams[i], is_ai: false, is_friend: p.is_friend,
+  return members.map((t, i) => ({
+    user_id: t.user_id, color: teamColors[i], team: i < 2 ? 0 : 1,
+    is_ai: false, is_friend: isFriend(t),
   })).sort((a,b) => colors.indexOf(a.color) - colors.indexOf(b.color));
 }
 
@@ -129,17 +180,11 @@ async function tryMatch(service: Service) {
       }
     } else {
       while (true) {
-        const members: Ticket[] = [];
-        let humans = 0;
-        for (const t of group) {
-          if (humans + partySize(t) > 4) continue;
-          members.push(t);
-          humans += partySize(t);
-          if (humans === 4) break;
-        }
-        if (humans !== 4) break;
+        const packed = packSathi(sathiUnits(group));
+        if (!packed) break;
+        const members = [...packed.teamA, ...packed.teamB];
         for (const m of members) group.splice(group.indexOf(m), 1);
-        await formMatch(service, 'sathi', members, sathiSeats(members));
+        await formMatch(service, 'sathi', members, sathiSeats(packed.teamA, packed.teamB));
       }
     }
   }
@@ -175,41 +220,83 @@ async function enrichNames(service: Service, seats: Seat[]): Promise<Seat[]> {
 // bridged ids, or null when the bridge could not run — pairing stands
 // either way and status retries while room_id is still null.
 async function bridge(service: Service, match: Match): Promise<{room_id: string; match_id: string} | null> {
+  const players = match.seats.map((s) => ({
+    color: s.color,
+    name: s.display_name ?? (s.is_ai ? 'AI' : 'Player'),
+    seatType: s.is_ai ? 'ai' : 'human',
+    difficulty: 'easy',
+  })).sort((a, b) => colors.indexOf(a.color) - colors.indexOf(b.color));
+  let state;
   try {
-    const players = match.seats.map((s) => ({
-      color: s.color,
-      name: s.display_name ?? (s.is_ai ? 'AI' : 'Player'),
-      seatType: s.is_ai ? 'ai' : 'human',
-      difficulty: 'easy',
-    })).sort((a, b) => colors.indexOf(a.color) - colors.indexOf(b.color));
-    const state = engine({action: 'start', mode: match.mode,
+    state = engine({action: 'start', mode: match.mode,
       starter: secureIndex(players.length), players});
-    const bridged = await service.request('/rest/v1/rpc/start_matchmaking_match', {
-      method: 'POST',
-      body: JSON.stringify({p_matchmaking_match: match.id, p_code: roomCode(), p_state: state}),
-    });
-    if (!bridged || typeof bridged.room_id !== 'string') return null;
-    return {room_id: bridged.room_id, match_id: bridged.match_id};
   } catch (_) {
     return null;
   }
+  // The bridge mints a random room code; retry collisions with a fresh
+  // code (up to 3 attempts). Any other failure (including
+  // FRIEND_CONSENT_REQUIRED from the consent backstop) leaves the
+  // match pending — status retries the bridge on later polls.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const bridged = await service.request('/rest/v1/rpc/start_matchmaking_match', {
+        method: 'POST',
+        body: JSON.stringify({p_matchmaking_match: match.id, p_code: roomCode(), p_state: state}),
+      });
+      if (!bridged || typeof bridged.room_id !== 'string') return null;
+      return {room_id: bridged.room_id, match_id: bridged.match_id};
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'CODE_COLLISION' && attempt < 2) continue;
+      return null;
+    }
+  }
+  return null;
+}
+
+// Releases tickets claimed by a formMatch attempt that could not
+// complete, so the players stay searchable. Only rows still matched
+// with no match id are touched — a completed assignment is never undone.
+async function releaseClaim(service: Service, claimed: Ticket[]) {
+  if (claimed.length === 0) return;
+  const ids = claimed.map((t) => t.id).join(',');
+  try {
+    await service.request(
+      `/rest/v1/matchmaking_tickets?id=in.(${ids})&status=eq.matched&match_id=is.null`,
+      {method:'PATCH', body: JSON.stringify({status:'searching'})});
+  } catch (_) { /* best-effort: expiry also clears stuck claims */ }
 }
 
 async function formMatch(service: Service, mode: string, members: Ticket[], seats: Seat[]) {
   const named = await enrichNames(service, seats);
-  const match: Match[] = await service.request('/rest/v1/matchmaking_matches', {
-    method:'POST',
-    headers:{Prefer:'return=representation'},
-    body: JSON.stringify({mode, seat_count: members[0].seat_count, seats: named}),
-  });
-  const matchId = match[0].id;
-  // Only tickets still searching are assigned — a ticket cancelled while
-  // the matcher was running keeps its cancelled status (FR-018).
-  for (const m of members) {
-    await service.request(
-      `/rest/v1/matchmaking_tickets?id=eq.${m.id}&status=eq.searching`,
-      {method:'PATCH', body: JSON.stringify({status:'matched', match_id: matchId})});
+  const ids = members.map((m) => m.id).join(',');
+  // Atomic claim BEFORE inserting the match: one UPDATE flips every
+  // ticket still 'searching' to 'matched' and returns the claimed
+  // rows. A concurrent matcher run (or a cancel) that touched any of
+  // these tickets first makes the claimed count differ from the
+  // expected member count — abort and release any partial claim
+  // instead of forming a duplicate or half-empty match.
+  const claimed: Ticket[] = await service.request(
+    `/rest/v1/matchmaking_tickets?id=in.(${ids})&status=eq.searching`,
+    {method:'PATCH', headers:{Prefer:'return=representation'},
+     body: JSON.stringify({status:'matched'})});
+  if (!Array.isArray(claimed) || claimed.length !== members.length) {
+    await releaseClaim(service, Array.isArray(claimed) ? claimed : []);
+    return;
   }
+  let match: Match[];
+  try {
+    match = await service.request('/rest/v1/matchmaking_matches', {
+      method:'POST',
+      headers:{Prefer:'return=representation'},
+      body: JSON.stringify({mode, seat_count: members[0].seat_count, seats: named}),
+    });
+  } catch (error) {
+    await releaseClaim(service, claimed);
+    throw error;
+  }
+  const matchId = match[0].id;
+  await service.request(`/rest/v1/matchmaking_tickets?id=in.(${ids})`,
+    {method:'PATCH', body: JSON.stringify({match_id: matchId})});
   // Bridge to a playable online room. Best-effort: if it cannot run now,
   // status retries it (the RPC is idempotent, so no duplicate rooms).
   await bridge(service, match[0]);
@@ -242,6 +329,9 @@ export async function handle(request: Request) {
     await expire(service);
     if (operation === 'enqueue') {
       const req = validate(input, user);
+      // Suspended players cannot enter matchmaking (ADM-FR-014/028);
+      // chat restriction does not block playing.
+      await service.assertNotSanctioned(user, ['suspension']);
       const existing: Ticket[] = await service.request(
         `/rest/v1/matchmaking_tickets?user_id=eq.${user}&status=eq.searching&select=id`);
       if (existing[0]) throw new ApiError(409,'ALREADY_SEARCHING');

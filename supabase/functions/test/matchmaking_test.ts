@@ -56,6 +56,9 @@ function makeFake() {
     }
     const bodyText = typeof options?.body === 'string' ? options.body : '';
     const payload = bodyText ? JSON.parse(bodyText) : null;
+    if (path.endsWith('/rest/v1/player_sanctions') && method === 'GET') {
+      return json([]);
+    }
     // Expire overdue searching tickets (PATCH ...?status=eq.searching&expires_at=lt.<now>).
     if (path.endsWith('/rest/v1/matchmaking_tickets') && method === 'PATCH' && q.has('expires_at')) {
       const cutoff = Date.parse((q.get('expires_at') ?? '').replace(/^lt\./, ''));
@@ -64,15 +67,28 @@ function makeFake() {
       }
       return json([]);
     }
-    // Matched/cancelled updates only ever touch still-searching tickets.
+    // Ticket updates honour the id (eq/in), status and match_id filters
+    // and return the updated rows (Prefer: return=representation), so
+    // the atomic claim in formMatch sees exactly the rows it claimed.
+    // This handler runs synchronously, so a claim is atomic in the fake
+    // just as the single UPDATE is atomic in Postgres.
     if (path.endsWith('/rest/v1/matchmaking_tickets') && method === 'PATCH' && q.has('id')) {
-      const id = (q.get('id') ?? '').replace(/^eq\./, '');
-      const t = tickets.find((x) => x.id === id);
-      if (t && t.status === 'searching') {
+      const idFilter = q.get('id') ?? '';
+      const ids = idFilter.startsWith('in.(')
+        ? idFilter.slice(4, -1).split(',').filter(Boolean)
+        : [idFilter.replace(/^eq\./, '')];
+      const statusFilter = (q.get('status') ?? '').replace(/^eq\./, '');
+      const matchNullOnly = q.get('match_id') === 'is.null';
+      const updated: TicketRow[] = [];
+      for (const t of tickets) {
+        if (!ids.includes(t.id)) continue;
+        if (statusFilter && t.status !== statusFilter) continue;
+        if (matchNullOnly && t.match_id !== null) continue;
         if (typeof payload?.status === 'string') t.status = payload.status;
         if ('match_id' in (payload ?? {})) t.match_id = payload.match_id;
+        updated.push(t);
       }
-      return json([]);
+      return json(copy(updated));
     }
     if (path.endsWith('/rest/v1/matchmaking_tickets') && method === 'POST') {
       const created = stamp();
@@ -212,7 +228,7 @@ Deno.test('Individual 2H+1AI forms only with two humans and exactly one AI seat'
   });
 });
 
-Deno.test('Sathi party-of-2 plus two solos forms with the party on Team A', async () => {
+Deno.test('Sathi mutual party plus two solos forms with the party on Team A', async () => {
   await withFake(async (fake) => {
     const party = await enqueue(A, {
       mode: 'sathi', seatCount: 4, humanSeats: 4, aiSeats: 0, friendId: F, friendName: 'Friend',
@@ -220,10 +236,16 @@ Deno.test('Sathi party-of-2 plus two solos forms with the party on Team A', asyn
     assert(party.status === 200);
     assert(party.body.ticket.status === 'searching');
     const solo1 = await enqueue(B, {mode: 'sathi', seatCount: 4, humanSeats: 4, aiSeats: 0});
-    assert(solo1.body.ticket.status === 'searching', 'party + one solo is only 3 humans');
+    assert(solo1.body.ticket.status === 'searching', 'unconsented invite + one solo cannot match');
+    assert(fake.matches.length === 0);
+    // Mutual consent: the invited friend enqueues naming the inviter back.
+    const friend = await enqueue(F, {
+      mode: 'sathi', seatCount: 4, humanSeats: 4, aiSeats: 0, friendId: A, friendName: 'Inviter',
+    });
+    assert(friend.body.ticket.status === 'searching', 'party + one solo is only 3 humans');
     assert(fake.matches.length === 0);
     const solo2 = await enqueue(C, {mode: 'sathi', seatCount: 4, humanSeats: 4, aiSeats: 0});
-    assert(solo2.body.ticket.status === 'matched', 'party + two solos makes four humans');
+    assert(solo2.body.ticket.status === 'matched', 'mutual party + two solos makes four humans');
     assert(fake.matches.length === 1);
     const view = await statusOf(A, party.body.ticket.id);
     const seats = view.body.match?.seats ?? [];
@@ -231,7 +253,7 @@ Deno.test('Sathi party-of-2 plus two solos forms with the party on Team A', asyn
     assert(seats.every((s) => !s.is_ai), 'Sathi never has AI seats');
     const byUser = new Map(seats.map((s) => [s.user_id, s]));
     assert(byUser.get(A)?.team === 0, 'inviter on Team A');
-    assert(byUser.get(F)?.team === 0, 'invited friend on Team A with inviter');
+    assert(byUser.get(F)?.team === 0, 'consenting friend on Team A with inviter');
     assert(byUser.get(F)?.is_friend === true, 'friend seat flagged is_friend');
     assert(byUser.get(A)?.is_friend === false);
     assert(byUser.get(B)?.team === 1 && byUser.get(C)?.team === 1, 'solos on Team B');
@@ -241,16 +263,43 @@ Deno.test('Sathi party-of-2 plus two solos forms with the party on Team A', asyn
   });
 });
 
+Deno.test('Sathi one-sided invite never matches without friend consent', async () => {
+  await withFake(async (fake) => {
+    const solo = {mode: 'sathi', seatCount: 4, humanSeats: 4, aiSeats: 0};
+    const invite = await enqueue(A, {...solo, friendId: F, friendName: 'Friend'});
+    assert(invite.body.ticket.status === 'searching');
+    // Three solos arrive; counting the unconsented friend would make
+    // four humans, but the friend never enqueued — no match may form.
+    for (const u of [B, C, D]) {
+      const s = await enqueue(u, solo);
+      assert(s.body.ticket.status === 'searching');
+    }
+    assert(fake.matches.length === 0, 'one-sided invite must not form a match');
+    // A fourth solo completes a match of solos only.
+    const s4 = await enqueue(G, solo);
+    assert(s4.body.ticket.status === 'matched');
+    assert(fake.matches.length === 1);
+    const seats = fake.matches[0].seats;
+    assert(!seats.some((s) => s.user_id === A || s.user_id === F),
+      'neither the inviter nor the unconsented friend may be seated');
+    const inviteView = await statusOf(A, invite.body.ticket.id);
+    assert(inviteView.body.ticket.status === 'searching', 'invite stays pending without consent');
+    assert(inviteView.body.match === undefined);
+  });
+});
+
 Deno.test('Sathi party is never split to fill a match', async () => {
   await withFake(async (fake) => {
     const solo = {mode: 'sathi', seatCount: 4, humanSeats: 4, aiSeats: 0};
     const s1 = await enqueue(A, solo);
     const s2 = await enqueue(B, solo);
     const s3 = await enqueue(C, solo);
-    // Three solos (3 humans) + a party of 2 would need 5 seats: no match,
-    // and the party must not be split to fill the last seat.
+    // Three solos (3 humans) + a mutual party of 2 would need 5 seats:
+    // no match, and the party must not be split to fill the last seat.
     const party = await enqueue(D, {...solo, friendId: E, friendName: 'Pal'});
+    const partyFriend = await enqueue(E, {...solo, friendId: D, friendName: 'Host'});
     assert(party.body.ticket.status === 'searching');
+    assert(partyFriend.body.ticket.status === 'searching');
     assert(fake.matches.length === 0, 'party must not be split to complete four');
     for (const t of [s1, s2, s3]) assert(t.body.ticket.status === 'searching');
     // A fourth solo completes a match of solos; the party stays whole.
@@ -264,6 +313,46 @@ Deno.test('Sathi party is never split to fill a match', async () => {
     const partyView = await statusOf(D, party.body.ticket.id);
     assert(partyView.body.ticket.status === 'searching', 'party ticket remains searching, unsplit');
     assert(partyView.body.match === undefined);
+  });
+});
+
+Deno.test('Concurrent matcher runs form exactly one match (atomic claim)', async () => {
+  await withFake(async (fake) => {
+    const spec = {mode: 'individual', seatCount: 2, humanSeats: 2, aiSeats: 0};
+    const a = await enqueue(A, spec);
+    assert(a.body.ticket.status === 'searching');
+    // Seed a second searching ticket directly so no match has formed
+    // yet, then race two status polls: both run tryMatch over the same
+    // two tickets, but the atomic claim lets only one form a match.
+    const later = new Date(Date.now() + 5000).toISOString();
+    fake.tickets.push({
+      id: crypto.randomUUID(), user_id: B, mode: 'individual', seat_count: 2,
+      human_seats: 2, ai_seats: 0, friend_id: null, friend_name: null,
+      status: 'searching', match_id: null, timeout_seconds: 60,
+      created_at: later, expires_at: new Date(Date.now() + 60000).toISOString(),
+    });
+    const bTicket = fake.tickets[fake.tickets.length - 1];
+    const [ra, rb] = await Promise.all([
+      statusOf(A, a.body.ticket.id),
+      statusOf(B, bTicket.id),
+    ]);
+    assert(ra.status === 200 && rb.status === 200);
+    assert(fake.matches.length === 1, `exactly one match, got ${fake.matches.length}`);
+    const matched = fake.tickets.filter((t) => t.status === 'matched');
+    assert(matched.length === 2, 'both tickets matched exactly once');
+    assert(matched.every((t) => t.match_id === fake.matches[0].id),
+      'both tickets point at the single match');
+    assert(ra.body.ticket.status === 'matched' && rb.body.ticket.status === 'matched');
+    // A racing poll may read its ticket in the brief window between the
+    // atomic claim and the match_id write; the next poll (the client's
+    // watch stream polls continuously) must show both players the same
+    // single match.
+    const [va, vb] = await Promise.all([
+      statusOf(A, a.body.ticket.id),
+      statusOf(B, bTicket.id),
+    ]);
+    assert(va.body.match?.id === fake.matches[0].id, 'A sees the single match');
+    assert(vb.body.match?.id === fake.matches[0].id, 'B sees the single match');
   });
 });
 

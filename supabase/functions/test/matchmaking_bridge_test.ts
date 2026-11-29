@@ -62,6 +62,9 @@ function makeMatchmakingFake() {
     }
     const bodyText = typeof options?.body === 'string' ? options.body : '';
     const payload = bodyText ? JSON.parse(bodyText) : null;
+    if (path.endsWith('/rest/v1/player_sanctions') && method === 'GET') {
+      return json([]);
+    }
     if (path.endsWith('/rest/v1/matchmaking_tickets') && method === 'PATCH' && q.has('expires_at')) {
       const cutoff = Date.parse((q.get('expires_at') ?? '').replace(/^lt\./, ''));
       for (const t of tickets) {
@@ -69,14 +72,26 @@ function makeMatchmakingFake() {
       }
       return json([]);
     }
+    // Ticket updates honour the id (eq/in), status and match_id filters
+    // and return the updated rows (Prefer: return=representation), so
+    // the atomic claim in formMatch sees exactly the rows it claimed.
     if (path.endsWith('/rest/v1/matchmaking_tickets') && method === 'PATCH' && q.has('id')) {
-      const id = (q.get('id') ?? '').replace(/^eq\./, '');
-      const t = tickets.find((x) => x.id === id);
-      if (t && t.status === 'searching') {
+      const idFilter = q.get('id') ?? '';
+      const ids = idFilter.startsWith('in.(')
+        ? idFilter.slice(4, -1).split(',').filter(Boolean)
+        : [idFilter.replace(/^eq\./, '')];
+      const statusFilter = (q.get('status') ?? '').replace(/^eq\./, '');
+      const matchNullOnly = q.get('match_id') === 'is.null';
+      const updated: TicketRow[] = [];
+      for (const t of tickets) {
+        if (!ids.includes(t.id)) continue;
+        if (statusFilter && t.status !== statusFilter) continue;
+        if (matchNullOnly && t.match_id !== null) continue;
         if (typeof payload?.status === 'string') t.status = payload.status;
         if ('match_id' in (payload ?? {})) t.match_id = payload.match_id;
+        updated.push(t);
       }
-      return json([]);
+      return json(copy(updated));
     }
     if (path.endsWith('/rest/v1/matchmaking_tickets') && method === 'POST') {
       const created = stamp();

@@ -340,12 +340,25 @@ void main() {
     advance(Duration.zero);
   });
 
-  test('Sathi party + two solos: the friend stays on the inviter team', () {
+  test('Sathi mutual party + two solos: the friend stays on the inviter team', () {
     final (:service, :advance) = makeService();
     service.createTicket(
       playerId: 'me',
       displayName: 'Shakeel',
       request: sathiParty,
+    );
+    // Mutual consent: the invited friend enqueues naming the inviter.
+    service.createTicket(
+      playerId: 'friend-1',
+      displayName: 'Adeel',
+      request: const MatchmakingRequest(
+        mode: MatchMode.sathi,
+        seatCount: 4,
+        humanSeats: 4,
+        aiSeats: 0,
+        friendId: 'me',
+        friendName: 'Shakeel',
+      ),
     );
     for (final id in ['c', 'd']) {
       service.createTicket(
@@ -361,12 +374,50 @@ void main() {
     final friend = game.seats.firstWhere((s) => s.playerId == 'friend-1');
     expect(friend.team, me.team);
     expect(friend.isFriendParty, isTrue);
+    expect(me.isFriendParty, isFalse);
     expect(game.seats.where((s) => s.team == me.team), hasLength(2));
     expect(game.seats.where((s) => s.team != me.team), hasLength(2));
+    // Both party tickets are matched to the same game.
+    expect(service.activeTicketFor('me'), isNull);
+    expect(service.activeTicketFor('friend-1'), isNull);
     advance(Duration.zero);
   });
 
-  test('Sathi: two parties stay intact on opposite teams', () {
+  test('Sathi one-sided invite never matches without friend consent', () {
+    final (:service, :advance) = makeService();
+    service.createTicket(
+      playerId: 'me',
+      displayName: 'Shakeel',
+      request: sathiParty,
+    );
+    // Three solos: counting the unconsented friend would make four
+    // humans, but the friend never enqueued — no match may form.
+    for (final id in ['b', 'c', 'd']) {
+      service.createTicket(
+        playerId: id,
+        displayName: id.toUpperCase(),
+        request: sathiSolo,
+      );
+    }
+    expect(service.tryMatch(), isEmpty);
+    expect(service.activeTicketFor('me'), isNotNull);
+    // A fourth solo completes a match of solos only.
+    service.createTicket(
+      playerId: 'g',
+      displayName: 'G',
+      request: sathiSolo,
+    );
+    final formed = service.tryMatch();
+    expect(formed, hasLength(1));
+    expect(
+      formed.single.seats.map((s) => s.playerId),
+      isNot(contains(anyOf('me', 'friend-1'))),
+    );
+    expect(service.activeTicketFor('me'), isNotNull);
+    advance(Duration.zero);
+  });
+
+  test('Sathi: two mutual parties stay intact on opposite teams', () {
     final (:service, :advance) = makeService();
     service.createTicket(
       playerId: 'a',
@@ -381,6 +432,18 @@ void main() {
       ),
     );
     service.createTicket(
+      playerId: 'a-friend',
+      displayName: 'AF',
+      request: const MatchmakingRequest(
+        mode: MatchMode.sathi,
+        seatCount: 4,
+        humanSeats: 4,
+        aiSeats: 0,
+        friendId: 'a',
+        friendName: 'A',
+      ),
+    );
+    service.createTicket(
       playerId: 'b',
       displayName: 'B',
       request: const MatchmakingRequest(
@@ -390,6 +453,18 @@ void main() {
         aiSeats: 0,
         friendId: 'b-friend',
         friendName: 'BF',
+      ),
+    );
+    service.createTicket(
+      playerId: 'b-friend',
+      displayName: 'BF',
+      request: const MatchmakingRequest(
+        mode: MatchMode.sathi,
+        seatCount: 4,
+        humanSeats: 4,
+        aiSeats: 0,
+        friendId: 'b',
+        friendName: 'B',
       ),
     );
     final formed = service.tryMatch();

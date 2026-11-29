@@ -51,6 +51,7 @@ function makeFake() {
     {room_id: ROOM_ID, user_id: B, color: 'yellow', disconnected_at: null, left_at: null, mic_on: false},
   ];
   const blocks: Array<{blocker_id: string; blocked_id: string}> = [];
+  const sanctions: Array<{user_id: string; action: string; expires_at: string | null; active: boolean}> = [];
   const chats: ChatRow[] = [];
   const reports: ReportRow[] = [];
   const rpcCalls: string[] = [];
@@ -95,6 +96,10 @@ function makeFake() {
     if (path.endsWith('/rest/v1/player_blocks') && method === 'GET') {
       const user = (q.get('or') ?? '').match(/[0-9a-f-]{36}/i)?.[0] ?? '';
       return json(copy(blocks.filter((b) => b.blocker_id === user || b.blocked_id === user)));
+    }
+    if (path.endsWith('/rest/v1/player_sanctions') && method === 'GET') {
+      const user = (q.get('user_id') ?? '').replace(/^eq\./, '');
+      return json(copy(sanctions.filter((s) => s.user_id === user && s.active)));
     }
     if (path.endsWith('/rest/v1/match_chat') && method === 'GET') {
       const matchId = (q.get('match_id') ?? '').replace(/^eq\./, '');
@@ -159,7 +164,7 @@ function makeFake() {
     }
     throw Error(`Unexpected request: ${method} ${path}?${q.toString()}`);
   };
-  return {matches, members, blocks, chats, reports, rpcCalls, fetch};
+  return {matches, members, blocks, sanctions, chats, reports, rpcCalls, fetch};
 }
 
 async function withFake<T>(fn: (fake: ReturnType<typeof makeFake>) => Promise<T>): Promise<T> {

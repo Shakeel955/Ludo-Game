@@ -24,6 +24,8 @@ export async function handle(request:Request) {
     const mutedIds=blocked.map((b:{blocker_id:string;blocked_id:string})=>b.blocker_id===user?b.blocked_id:b.blocker_id);
     if(input.operation==='mutedIds')return reply({mutedIds});
     if(input.operation==='voiceToken') {
+      // ADM-FR-014/028: a suspended player cannot join voice either.
+      await service.assertNotSanctioned(user,['suspension']);
       const config=livekitConfig();
       const token=await livekitJwt(config.key,config.secret,{sub:user,video:{room:`match-${game.id}`,roomJoin:true,
         roomAdmin:false,roomRecord:false,canPublish:true,canPublishSources:['microphone'],
@@ -42,6 +44,9 @@ export async function handle(request:Request) {
     if(input.operation==='send') {
       if(typeof input.text!=='string'||Array.from(input.text.trim()).length<1||Array.from(input.text.trim()).length>280||
         typeof input.actionId!=='string'||!uuid.test(input.actionId))throw new ApiError(400,'INVALID_MESSAGE');
+      // ADM-FR-014: chat restriction and suspension block sending.
+      // Expired sanctions never block (checked against expires_at).
+      await service.assertNotSanctioned(user,['chat_restriction','suspension']);
       const result=await service.request('/rest/v1/rpc/send_match_chat',{method:'POST',body:JSON.stringify({p_user:user,p_match:game.id,p_body:input.text,p_action:input.actionId})});
       return reply({message:result});
     }
