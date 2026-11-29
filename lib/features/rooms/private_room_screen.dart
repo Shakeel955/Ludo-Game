@@ -8,7 +8,8 @@ import '../../app/ludo_app.dart'
         LudogameErrorBanner,
         LudogameInfoBanner,
         LudogameSectionTitle;
-import '../game_board/board_view.dart' show gold, navy, playerColors;
+import '../game_board/board_view.dart'
+    show avatarInitials, gold, navy, playerColors;
 import '../../core/rules/match_state.dart';
 import '../../services/room_gateway.dart';
 import '../../services/pending_room_store.dart';
@@ -159,7 +160,7 @@ class _PrivateRoomScreenState extends State<PrivateRoomScreen> {
                 ),
                 ButtonSegment(
                   value: MatchMode.sathi,
-                  label: Text('Sathi Sathi'),
+                  label: Text('Sathi 2v2'),
                 ),
               ],
               selected: {mode},
@@ -365,6 +366,24 @@ class _LobbyState extends State<_Lobby> with WidgetsBindingObserver {
                       icon: const Icon(Icons.copy),
                       label: const Text('Copy Room Code'),
                     ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      key: const ValueKey('copy-invite-link'),
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          ClipboardData(text: inviteLinkForCode(room.code)),
+                        );
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Invite link copied.'),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.link),
+                      label: const Text('Copy Invite Link'),
+                    ),
                   ],
                 ),
               ),
@@ -387,7 +406,7 @@ class _LobbyState extends State<_Lobby> with WidgetsBindingObserver {
                           radius: 22,
                           backgroundColor: playerColors[member.color],
                           child: Text(
-                            member.username.characters.first.toUpperCase(),
+                            avatarInitials(member.username),
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 18,

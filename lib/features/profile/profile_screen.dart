@@ -9,7 +9,7 @@ import '../../app/ludo_app.dart'
         LudogameErrorBanner,
         LudogameSectionTitle,
         LudogameSuccessBanner;
-import '../game_board/board_view.dart' show gold, navy;
+import '../game_board/board_view.dart' show avatarInitials, gold, navy;
 import '../../services/account_gateway.dart';
 import '../../services/profile_gateway.dart';
 import '../../services/profile_photo.dart';
@@ -384,17 +384,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
   );
 
   Widget _initials() {
-    final parts =
-        (username.text.trim().isEmpty ? 'Player' : username.text.trim()).split(
-          RegExp(r'\s+'),
-        );
-    final initials = parts
-        .take(2)
-        .map((part) => String.fromCharCode(part.runes.first))
-        .join()
-        .toUpperCase();
+    // Shared fallback rule (board_view.dart): first letters of the
+    // first two words, so the profile avatar matches the game avatars.
     return CircleAvatar(
-      child: Text(initials, style: const TextStyle(fontSize: 30)),
+      child: Text(
+        avatarInitials(username.text),
+        style: const TextStyle(fontSize: 30),
+      ),
     );
   }
 }

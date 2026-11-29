@@ -16,6 +16,20 @@ const playerColors = {
   PlayerColor.blue: Color(0xFF0787ED),
 };
 
+/// Avatar initials fallback (FR-045): the first letters of the first two
+/// words of [name], uppercased — the same rule the profile screen uses,
+/// shared here so every avatar fallback in the game agrees. A blank name
+/// falls back to 'P' (for 'Player'), as on the profile screen.
+String avatarInitials(String name) {
+  final trimmed = name.trim();
+  final parts = (trimmed.isEmpty ? 'Player' : trimmed).split(RegExp(r'\s+'));
+  return parts
+      .take(2)
+      .map((part) => String.fromCharCode(part.runes.first))
+      .join()
+      .toUpperCase();
+}
+
 /// Rendering only. Tokens are drawn by [BoardArtPainter] and tapped through
 /// transparent overlays in [BoardView] that sit exactly on the drawn tokens,
 /// so a tap on the board moves the token itself (FR-032/034/070).
@@ -329,7 +343,7 @@ class TokenMoveAnimation {
     required this.color,
     required this.token,
     required this.path,
-    this.captured,
+    this.capturedVictims = const [],
     this.homeEntry = false,
   });
   final PlayerColor color;
@@ -337,7 +351,15 @@ class TokenMoveAnimation {
 
   /// Board-unit centers, first = start square, last = destination.
   final List<Offset> path;
-  final CapturedTokenAnimation? captured;
+
+  /// Every token captured by this move (a landing can capture several
+  /// exposed enemies at once, OD-13). Empty when nothing was captured.
+  final List<CapturedTokenAnimation> capturedVictims;
+
+  /// The first captured token, if any — kept for callers that only care
+  /// whether a capture happened.
+  CapturedTokenAnimation? get captured =>
+      capturedVictims.isEmpty ? null : capturedVictims.first;
 
   /// True when the token finishes (progress 56) on this move.
   final bool homeEntry;
@@ -361,8 +383,29 @@ class TokenMoveAnimation {
         origin.dy + (token < 2 ? 2 : 4),
       );
     }
+    if (progress == 56) return finishedCenter(color, token);
     final cell = BoardGeometry.cell(color, progress);
     return Offset(cell.col + .5, cell.row + .5);
+  }
+
+  /// Board-unit center of a finished token (progress 56): stacked small
+  /// inside its own centre triangle, one slot per token, so finished
+  /// goti stay visible instead of vanishing at the centre. Mirrors the
+  /// finished placements [BoardArtPainter.tokenPlacements] draws.
+  static Offset finishedCenter(PlayerColor color, int token) {
+    const centroids = {
+      PlayerColor.red: Offset(6.5, 7.5),
+      PlayerColor.green: Offset(7.5, 6.5),
+      PlayerColor.yellow: Offset(8.5, 7.5),
+      PlayerColor.blue: Offset(7.5, 8.5),
+    };
+    const offsets = [
+      Offset(-.18, -.18),
+      Offset(.18, -.18),
+      Offset(-.18, .18),
+      Offset(.18, .18),
+    ];
+    return centroids[color]! + offsets[token];
   }
 
   /// Returns the animation for a single-token move, or null when the
@@ -375,7 +418,7 @@ class TokenMoveAnimation {
   }) {
     if (after.version != before.version + 1) return null;
     ({PlayerColor color, int token, int old, int next})? mover;
-    ({PlayerColor color, int token, int old})? captured;
+    final captured = <({PlayerColor color, int token, int old})>[];
     for (final player in before.players) {
       final nextPlayer = after.players.firstWhere(
         (p) => p.color == player.color,
@@ -385,8 +428,9 @@ class TokenMoveAnimation {
         final next = nextPlayer.progress[t];
         if (old == next) continue;
         if (next == -1 && old >= 0) {
-          if (captured != null) return null;
-          captured = (color: player.color, token: t, old: old);
+          // One landing can capture several exposed enemies (OD-13);
+          // collect every victim instead of giving up on the hop.
+          captured.add((color: player.color, token: t, old: old));
         } else if (next > old || (old == -1 && next == 0)) {
           if (mover != null) return null;
           mover = (color: player.color, token: t, old: old, next: next);
@@ -396,7 +440,7 @@ class TokenMoveAnimation {
       }
     }
     if (mover == null) return null;
-    if (captured != null && captured.color == mover.color) return null;
+    if (captured.any((victim) => victim.color == mover!.color)) return null;
     final path = <Offset>[
       tokenCenter(mover.color, mover.old, mover.token),
       for (var p = (mover.old == -1 ? 0 : mover.old + 1);
@@ -408,13 +452,14 @@ class TokenMoveAnimation {
       color: mover.color,
       token: mover.token,
       path: path,
-      captured: captured == null
-          ? null
-          : CapturedTokenAnimation(
-              color: captured.color,
-              token: captured.token,
-              center: tokenCenter(captured.color, captured.old, captured.token),
-            ),
+      capturedVictims: [
+        for (final victim in captured)
+          CapturedTokenAnimation(
+            color: victim.color,
+            token: victim.token,
+            center: tokenCenter(victim.color, victim.old, victim.token),
+          ),
+      ],
       homeEntry: mover.next == 56,
     );
   }
@@ -439,6 +484,12 @@ class BoardArtPainter extends CustomPainter {
 
   /// How much bigger a legal token is drawn (FR-070: modest size emphasis).
   static const legalScale = 1.18;
+
+  /// Scale for the Sathi pair shield glyph on a cell holding [count]
+  /// tokens: full size while the cell is uncrowded, smaller on crowded
+  /// cells — the shield is always drawn, never omitted.
+  static double shieldScale(int count) =>
+      count <= 4 ? 1 : count <= 8 ? .7 : .5;
 
   /// Every visible token with its board position, visual radius and
   /// legality, in draw order (yard tokens first, then on-track tokens).
@@ -466,7 +517,21 @@ class BoardArtPainter extends CustomPainter {
         final progress = player.progress[t];
         final legal =
             state.movementOwner.color == color && legalTokens.contains(t);
-        if (progress == 56) continue;
+        if (progress == 56) {
+          // Finished goti stay visible: drawn small and stacked inside
+          // their own centre triangle instead of disappearing.
+          final center = TokenMoveAnimation.finishedCenter(color, t);
+          placements.add(
+            BoardTokenPlacement(
+              color: color,
+              token: t,
+              center: Offset(center.dx * u, center.dy * u),
+              radius: u * .20,
+              legal: false,
+            ),
+          );
+          continue;
+        }
         if (progress == -1) {
           final origin = yards[color]!;
           placements.add(
@@ -713,11 +778,8 @@ class BoardArtPainter extends CustomPainter {
     final hidden = <(PlayerColor, int)>{};
     if (moveAnimation != null) {
       hidden.add((moveAnimation!.color, moveAnimation!.token));
-      if (moveAnimation!.captured != null) {
-        hidden.add((
-          moveAnimation!.captured!.color,
-          moveAnimation!.captured!.token,
-        ));
+      for (final victim in moveAnimation!.capturedVictims) {
+        hidden.add((victim.color, victim.token));
       }
     }
     for (final placement
@@ -784,24 +846,26 @@ class BoardArtPainter extends CustomPainter {
               ..strokeWidth = .035 * u
               ..color = gold,
           );
-          if (n <= 4) {
-            final x = (c.col + .5) * u, y = (c.row + .015) * u;
-            final shield = Path()
-              ..moveTo(x - .08 * u, y)
-              ..lineTo(x + .08 * u, y)
-              ..lineTo(x + .08 * u, y + .1 * u)
-              ..lineTo(x, y + .18 * u)
-              ..lineTo(x - .08 * u, y + .1 * u)
-              ..close();
-            canvas.drawPath(shield, Paint()..color = navy);
-            canvas.drawPath(
-              shield,
-              Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = .025 * u
-                ..color = gold,
-            );
-          }
+          // The shield glyph is always drawn; on crowded cells it
+          // scales down instead of being omitted, so pair protection
+          // stays visible however many tokens share the square.
+          final shieldScale = BoardArtPainter.shieldScale(n);
+          final x = (c.col + .5) * u, y = (c.row + .015) * u;
+          final shield = Path()
+            ..moveTo(x - .08 * u * shieldScale, y)
+            ..lineTo(x + .08 * u * shieldScale, y)
+            ..lineTo(x + .08 * u * shieldScale, y + .1 * u * shieldScale)
+            ..lineTo(x, y + .18 * u * shieldScale)
+            ..lineTo(x - .08 * u * shieldScale, y + .1 * u * shieldScale)
+            ..close();
+          canvas.drawPath(shield, Paint()..color = navy);
+          canvas.drawPath(
+            shield,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = .025 * u * shieldScale
+              ..color = gold,
+          );
         }
       }
     }
@@ -884,24 +948,32 @@ class BoardArtPainter extends CustomPainter {
       false,
       label: '${anim.token + 1}',
     );
-    final captured = anim.captured;
-    if (captured != null) {
-      // The captured token waits on the destination cell until the mover's
-      // last step, then shrinks away (it is already back in its yard in
-      // the committed state).
+    // Every captured token waits on the destination cell until the
+    // mover's last step, then shrinks away (each is already back in its
+    // yard in the committed state). Several victims on one cell are
+    // nudged apart so each shrink stays visible.
+    final victims = anim.capturedVictims;
+    if (victims.isNotEmpty) {
       final lastStepStart = (total - 1) / total;
       final scale = moveProgress < lastStepStart
           ? 1.0
           : 1 - (moveProgress - lastStepStart) / (1 - lastStepStart);
       if (scale > .01) {
-        ring(
-          canvas,
-          Offset(captured.center.dx * u, captured.center.dy * u),
-          u * .35 * scale,
-          playerColors[captured.color]!,
-          false,
-          label: '${captured.token + 1}',
-        );
+        for (var i = 0; i < victims.length; i++) {
+          final victim = victims[i];
+          final nudge = (i - (victims.length - 1) / 2) * u * .22;
+          ring(
+            canvas,
+            Offset(
+              victim.center.dx * u + nudge,
+              victim.center.dy * u,
+            ),
+            u * .35 * scale,
+            playerColors[victim.color]!,
+            false,
+            label: '${victim.token + 1}',
+          );
+        }
       }
     }
     if (anim.homeEntry && moveProgress > (total - 1) / total) {

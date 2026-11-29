@@ -123,7 +123,9 @@ void main() {
     final anim = TokenMoveAnimation.describe(before: before, after: after);
     expect(anim, isNotNull);
     expect(anim!.homeEntry, isTrue);
-    expect(anim.path.last, const Offset(7.5, 7.5));
+    // The hop ends at the token's stacked slot in its centre triangle
+    // (Red token 1: centroid 6.5,7.5 plus its slot offset).
+    expect(anim.path.last, const Offset(6.32, 7.32));
   });
 
   test('a full six hops in at most ~1140ms', () {

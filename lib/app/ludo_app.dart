@@ -40,6 +40,9 @@ class MainApp extends StatefulWidget {
     this.resultAds,
     this.pendingRooms,
     this.deepLinks,
+    this.partyFriendId,
+    this.partyFriendName,
+    this.splashDuration = const Duration(milliseconds: 800),
   });
   final int Function(int upperBound)? nextInt;
   final int Function()? rollDice;
@@ -56,6 +59,18 @@ class MainApp extends StatefulWidget {
   /// [AppLinksSource] from `main.dart` (no source = no link listening).
   final PendingRoomStore? pendingRooms;
   final DeepLinkSource? deepLinks;
+
+  /// Initial Sathi party (invited friend) for Random Match, when one
+  /// was already chosen. The friend picker on the Random Match screen
+  /// updates it through `onPartyChanged`; the app keeps the latest
+  /// choice so leaving and re-entering Random Match keeps the party.
+  /// Consent is mutual-enqueue (see matchmaking_service.dart).
+  final String? partyFriendId;
+  final String? partyFriendName;
+
+  /// FR-049: how long the branded splash covers Welcome on cold start
+  /// before fading away. Injectable so tests can shorten it.
+  final Duration splashDuration;
   @override
   State<MainApp> createState() => _MainAppState();
 }
@@ -101,12 +116,18 @@ class _MainAppState extends State<MainApp> {
   String? pendingRoomCode;
   String? _lastDeepLink;
   DateTime? _lastDeepLinkAt;
+
+  /// Current Sathi party for Random Match (see [MainApp.partyFriendId]).
+  String? _partyFriendId;
+  String? _partyFriendName;
   final navigator = GlobalKey<NavigatorState>();
   StreamSubscription<bool>? accountChanges;
   StreamSubscription<Uri>? deepLinkSub;
   @override
   void initState() {
     super.initState();
+    _partyFriendId = widget.partyFriendId;
+    _partyFriendName = widget.partyFriendName;
     storageReady = _load();
     accountChanges = widget.accounts.changes.listen((recovery) {
       if (!mounted) return;
@@ -224,6 +245,8 @@ class _MainAppState extends State<MainApp> {
           onStateChanged: _save,
           onLeave: _clear,
           resultAds: widget.resultAds,
+          // A resumed match with AI seats is a Vs Computer game.
+          computer: state.players.any((p) => p.seatType == SeatType.ai),
         ),
       ),
     );
@@ -445,6 +468,15 @@ class _MainAppState extends State<MainApp> {
           ? AccountScreen(accounts: widget.accounts, successRoute: '/random')
           : RandomMatchScreen(
               gateway: matchmaking,
+              // Sathi party chosen via the friend picker (or handed in
+              // at startup): passed through so hasParty is real and
+              // the search carries the mutual-enqueue friendId.
+              partyFriendId: _partyFriendId,
+              partyFriendName: _partyFriendName,
+              onPartyChanged: (friendId, friendName) => setState(() {
+                _partyFriendId = friendId;
+                _partyFriendName = friendName;
+              }),
               onStartOnlineMatch: (roomId) =>
                   _openOnlineMatch(context, roomId),
               onStartMatch: (roster, mode) {
@@ -459,6 +491,8 @@ class _MainAppState extends State<MainApp> {
                       onStateChanged: _save,
                       onLeave: _clear,
                       resultAds: widget.resultAds,
+                      computer:
+                          roster.any((p) => p.seatType == SeatType.ai),
                     ),
                   ),
                 );
@@ -483,7 +517,14 @@ class _MainAppState extends State<MainApp> {
               },
             )
           : AccountScreen(accounts: widget.accounts),
-      '/': (_) => const _Welcome(),
+      // FR-049: Welcome, briefly covered by the branded splash on cold
+      // start (the splash then fades away; Welcome is underneath).
+      '/': (_) => Stack(
+        children: [
+          const _Welcome(),
+          _SplashOverlay(duration: widget.splashDuration),
+        ],
+      ),
       '/account': (_) => AccountScreen(accounts: widget.accounts),
       '/settings': (_) => const SettingsScreen(),
       '/password-update': (_) => AccountScreen(
@@ -809,6 +850,78 @@ class _SectionMark extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// FR-049 opening splash: navy background, the ludogame title and a
+/// gold rule — existing colours and fonts only, no new artwork. It
+/// covers Welcome briefly on cold start, then fades away. It never
+/// blocks input (IgnorePointer), so Welcome stays usable underneath.
+class _SplashOverlay extends StatefulWidget {
+  const _SplashOverlay({required this.duration});
+  final Duration duration;
+  @override
+  State<_SplashOverlay> createState() => _SplashOverlayState();
+}
+
+class _SplashOverlayState extends State<_SplashOverlay> {
+  Timer? _timer;
+  bool _visible = true;
+  bool _gone = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(widget.duration, () {
+      if (!mounted) return;
+      setState(() => _visible = false);
+      _timer = Timer(const Duration(milliseconds: 200), () {
+        if (mounted) setState(() => _gone = true);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_gone) return const SizedBox.shrink();
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: AnimatedOpacity(
+          opacity: _visible ? 1 : 0,
+          duration: const Duration(milliseconds: 200),
+          child: ColoredBox(
+            key: const ValueKey('splash-screen'),
+            color: navy,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.casino_rounded, color: gold, size: 40),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'ludogame',
+                    style: TextStyle(
+                      color: ivory,
+                      fontSize: 30,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: .6,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(height: 3, width: 44, color: gold),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _Welcome extends StatelessWidget {
@@ -1378,7 +1491,7 @@ class _SetupState extends State<_Setup> {
                 ),
                 ButtonSegment(
                   value: MatchMode.sathi,
-                  label: Text('Sathi Sathi'),
+                  label: Text('Sathi 2v2'),
                   enabled: humans == 4 && !widget.computer,
                 ),
               ],
@@ -1562,6 +1675,7 @@ class _SetupState extends State<_Setup> {
                           onStateChanged: widget.save,
                           onLeave: widget.leave,
                           resultAds: widget.resultAds,
+                          computer: widget.computer,
                         ),
                       ),
                     );

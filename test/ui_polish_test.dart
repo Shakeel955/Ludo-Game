@@ -173,9 +173,11 @@ void main() {
     expect(find.text('Start Game'), findsOneWidget);
     await tap(tester, find.text('4'));
     expect(find.text('Match type'), findsOneWidget);
-    expect(find.text('Sathi Sathi'), findsOneWidget);
-    await tap(tester, find.text('Sathi Sathi'));
+    // The mode chip and (once picked) the setup heading both read
+    // 'Sathi 2v2'; before picking, only the chip shows it.
     expect(find.text('Sathi 2v2'), findsOneWidget);
+    await tap(tester, find.text('Sathi 2v2'));
+    expect(find.text('Sathi 2v2'), findsNWidgets(2));
     expect(
       find.text('Teams: Red + Yellow • Green + Blue'),
       findsOneWidget,
