@@ -21,7 +21,12 @@ export function createAdminServer({url='',publishableKey='',transport=fetch}={})
       apikey:publishableKey,'content-type':'application/json',...(token?{authorization:`Bearer ${token}`}:{})},
       body:JSON.stringify(payload)});
     const data=await result.json().catch(()=>({}));
-    if(!result.ok)throw Object.assign(Error('ACCESS_DENIED'),{status:result.status===401?401:result.status===403?403:503});
+    // Pass the real status + code through (ADM-FR-015/021): a 409
+    // conflict (STALE_REPORT, STALE_ROLE, LAST_OWNER, ...) must reach
+    // the console as itself, never masked as a 503. Only an unknown
+    // upstream failure with no code becomes SERVICE_UNAVAILABLE.
+    if(!result.ok)throw Object.assign(Error(data.code??'SERVICE_UNAVAILABLE'),
+      {status:result.status,code:data.code??'SERVICE_UNAVAILABLE'});
     return data;
   };
   const tokenFor=async(session)=>{
@@ -94,10 +99,22 @@ export function createAdminServer({url='',publishableKey='',transport=fetch}={})
         if(endpoint==='/api/admin')return reply(await remote('/functions/v1/admin',token,input));
         return reply({code:'NOT_FOUND'},404);
       }catch(error){
+        // A failed password re-entry for a role change (401
+        // REAUTH_FAILED/REAUTH_REQUIRED) is not a dead session — pass
+        // it through so the console can ask again (ADM-FR-003/021).
+        if(error.code==='REAUTH_FAILED'||error.code==='REAUTH_REQUIRED')return reply({code:error.code},401);
         if([401,403].includes(error.status)){sessions.delete(sid);return reply({code:'ACCESS_DENIED'},error.status,clear);}
         throw error;
       }
-    }catch(error){reply({code:error.status===401||error.status===403?'ACCESS_DENIED':'SERVICE_UNAVAILABLE'},error.status??503);}
+    }catch(error){
+      // 401/403 keep the safe ACCESS_DENIED shape (and the session is
+      // cleared above); other client errors (400/404/409/...) pass
+      // their real code through so the console can show the actual
+      // conflict instead of a generic failure (ADM-FR-015).
+      if(error.status===401||error.status===403)reply({code:'ACCESS_DENIED'},error.status);
+      else if(error.status>=400&&error.status<500&&error.code)reply({code:error.code},error.status);
+      else reply({code:'SERVICE_UNAVAILABLE'},error.status??503);
+    }
   });
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
