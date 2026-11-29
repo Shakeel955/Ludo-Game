@@ -26,6 +26,7 @@ before(async () => {
   await db.exec(await readFile(new URL('../../supabase/migrations/202611210002_rooms.sql', import.meta.url), 'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/202611210003_admin.sql', import.meta.url), 'utf8'));
   await db.exec(await readFile(new URL('../../supabase/migrations/202611210004_communication.sql', import.meta.url), 'utf8'));
+  await db.exec(await readFile(new URL('../../supabase/migrations/202611290003_room_ready.sql', import.meta.url), 'utf8'));
   await db.query('insert into auth.users values ($1),($2)', [alice,bob]);
 });
 after(async () => { await db?.close(); });
@@ -81,7 +82,12 @@ test('Private room seats, server start and atomic match actions reject stale and
   assert.deepEqual(seats.map(s=>s.color),['red','yellow']);
   const state = JSON.parse(globalThis.ludoCommand(JSON.stringify({action:'start',mode:'individual',starter:0,
     players:[{color:'red',name:'Adeel'},{color:'yellow',name:'Player'}]}))).state;
-  const game = (await db.query('select public.start_private_match($1,$2,1,$3,$4) as id',[room,alice,state,seats])).rows[0].id;
+  // FR-016: start is refused until every human is Ready.
+  await assert.rejects(db.query('select public.start_private_match($1,$2,1,$3,$4)',[room,alice,state,seats]),/NOT_READY/);
+  await assert.rejects(db.query('select public.set_room_ready($1,$2,true,99)',[room,alice]),/STALE_ROOM/);
+  await db.query('select public.set_room_ready($1,$2,true,1)',[room,alice]);
+  await db.query('select public.set_room_ready($1,$2,true,2)',[room,bob]);
+  const game = (await db.query('select public.start_private_match($1,$2,3,$3,$4) as id',[room,alice,state,seats])).rows[0].id;
   playingRoom=room;
   playingMatch=game;
   await db.exec(`set role authenticated; set request.jwt.claim.sub = '${bob}'`);

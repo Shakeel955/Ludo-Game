@@ -196,7 +196,7 @@ Deno.test('Online room lifecycle end to end: create, join, start, roll, move, re
   const roomId='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
   const matchId='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
   type RoomRow={id:string;code:string;host_id:string;player_count:number;mode:string;status:string;version:number};
-  type MemberRow={room_id:string;user_id:string;color:string;join_order:number;connected:boolean;disconnected_at:string|null;mic_on:boolean;left_at:string|null};
+  type MemberRow={room_id:string;user_id:string;color:string;join_order:number;connected:boolean;disconnected_at:string|null;mic_on:boolean;left_at:string|null;is_ready:boolean};
   type MatchRow={id:string;room_id:string;state:unknown;version:number;action_deadline:string|null};
   type ActionRow={match_id:string;action_id:string;user_id:string;request_hash:string;state:unknown};
   const rooms: RoomRow[]=[]; const members: MemberRow[]=[]; const matches: MatchRow[]=[]; const actions: ActionRow[]=[];
@@ -225,13 +225,20 @@ Deno.test('Online room lifecycle end to end: create, join, start, roll, move, re
       const payload=bodyText?JSON.parse(bodyText):null;
       if(path.includes('/rest/v1/rpc/create_private_room')&&method==='POST'){
         rooms.push({id:roomId,code:payload.p_code,host_id:payload.p_user,player_count:payload.p_count,mode:payload.p_mode,status:'waiting',version:0});
-        members.push({room_id:roomId,user_id:payload.p_user,color:'red',join_order:1,connected:true,disconnected_at:null,mic_on:false,left_at:null});
+        members.push({room_id:roomId,user_id:payload.p_user,color:'red',join_order:1,connected:true,disconnected_at:null,mic_on:false,left_at:null,is_ready:false});
         return json(roomId);
       }
       if(path.includes('/rest/v1/rpc/join_private_room')&&method==='POST'){
         const room=rooms.find((r)=>r.code===payload.p_code); if(!room)throw Error('ROOM_UNAVAILABLE');
-        members.push({room_id:room.id,user_id:payload.p_user,color:'yellow',join_order:2,connected:true,disconnected_at:null,mic_on:false,left_at:null});
+        members.push({room_id:room.id,user_id:payload.p_user,color:'yellow',join_order:2,connected:true,disconnected_at:null,mic_on:false,left_at:null,is_ready:false});
         room.version+=1; return json(room.id);
+      }
+      if(path.includes('/rest/v1/rpc/set_room_ready')&&method==='POST'){
+        const room=rooms.find((r)=>r.id===payload.p_room)!;
+        if(room.version!==payload.p_expected)throw Error('STALE_ROOM');
+        const member=members.find((m)=>m.room_id===room.id&&m.user_id===payload.p_user&&m.left_at===null);
+        if(!member)throw Error('NOT_A_MEMBER');
+        member.is_ready=payload.p_ready; room.version+=1; return json(room.version);
       }
       if(path.includes('/rest/v1/rpc/start_private_match')&&method==='POST'){
         const room=rooms.find((r)=>r.id===payload.p_room)!;
@@ -267,13 +274,31 @@ Deno.test('Online room lifecycle end to end: create, join, start, roll, move, re
     const createdBody=await created.json() as {room:{code:string};members:unknown[]};
     assert(createdBody.room.code==='AAAAAA');
     assert((createdBody.members as unknown[]).length===1);
-    // Second player joins by code; the room fills and the match starts.
+    // Second player joins by code; the room fills but does NOT start
+    // until every human is Ready and the host starts (FR-015/016).
     const joined=await room(req({operation:'join',code:'AAAAAA'},'token-b'));
     assert(joined.status===200);
-    const joinedBody=await joined.json() as {match:{state:{version:number;players:{progress:number[]}[]}}|null;members:unknown[]};
+    const joinedBody=await joined.json() as {room:{version:number};match:{state:{version:number;players:{progress:number[]}[]}}|null;members:{is_ready:boolean}[]};
     assert((joinedBody.members as unknown[]).length===2);
-    assert(joinedBody.match!==null);
-    assert(joinedBody.match!.state.version===0);
+    assert(joinedBody.match===null);
+    assert(joinedBody.members.every((m)=>m.is_ready===false));
+    // Host cannot start before everyone is Ready; a non-host cannot start at all.
+    const early=await room(req({operation:'start',roomId},'token-a'));
+    assert(early.status===409&&(await early.json()).code==='NOT_READY');
+    const notHost=await room(req({operation:'start',roomId},'token-b'));
+    assert(notHost.status===403&&(await notHost.json()).code==='HOST_REQUIRED');
+    // Both humans mark Ready (version-checked), then the host starts.
+    let version=joinedBody.room.version;
+    for(const token of ['token-a','token-b'] as const){
+      const ready=await room(req({operation:'setReady',roomId,ready:true,expectedVersion:version},token));
+      assert(ready.status===200);
+      version=(await ready.json() as {room:{version:number}}).room.version;
+    }
+    const started=await room(req({operation:'start',roomId},'token-a'));
+    assert(started.status===200);
+    const startedBody=await started.json() as {match:{state:{version:number}}|null};
+    assert(startedBody.match!==null);
+    assert(startedBody.match!.state.version===0);
     // Red rolls 6 then 1; both dice are server-drawn.
     const roll1=await room(req({operation:'roll',roomId,actionId:actionId(1),expectedVersion:0},'token-a'));
     assert(roll1.status===200);

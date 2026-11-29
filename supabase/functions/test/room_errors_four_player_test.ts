@@ -15,10 +15,11 @@
 // AT-52 (SRS): "Four human friends share code or link" -> "All exact
 // invited human seats join pending room, human Ready required, no
 // unrequested bot fill". The lifecycle test creates a 4-player
-// Individual room, joins three more humans by code, and proves the
-// match starts on the fourth join with exactly those four human seats
-// (no bot fill), then commits the first roll/roll/move through the
-// real handler + rules engine.
+// Individual room, joins three more humans by code, proves the room
+// does NOT auto-start when full (FR-015/016: every human must mark
+// Ready, then the host starts), and starts with exactly those four
+// human seats (no bot fill), then commits the first roll/roll/move
+// through the real handler + rules engine.
 //
 // Dev-stack only: no live database, no real keys. The fake proves the
 // handler surfaces the specific RPC codes and adds no writes of its
@@ -58,7 +59,8 @@ const COLORS = ['red', 'green', 'yellow', 'blue'];
 type RoomRow = {id: string; code: string; host_id: string; player_count: number;
   mode: string; status: string; version: number};
 type MemberRow = {room_id: string; user_id: string; color: string; join_order: number;
-  connected: boolean; disconnected_at: string | null; mic_on: boolean; left_at: string | null};
+  connected: boolean; disconnected_at: string | null; mic_on: boolean; left_at: string | null;
+  is_ready: boolean};
 type MatchRow = {id: string; room_id: string; state: unknown; version: number;
   action_deadline: string | null};
 type ActionRow = {match_id: string; action_id: string; user_id: string;
@@ -114,7 +116,8 @@ function makeFake() {
       rooms.push({id, code: payload.p_code, host_id: payload.p_user,
         player_count: payload.p_count, mode: payload.p_mode, status: 'waiting', version: 0});
       members.push({room_id: id, user_id: payload.p_user, color: 'red',
-        join_order: ++joinSeq, connected: true, disconnected_at: null, mic_on: false, left_at: null});
+        join_order: ++joinSeq, connected: true, disconnected_at: null, mic_on: false, left_at: null,
+        is_ready: false});
       return json(id);
     }
     if (path.endsWith('/rest/v1/rpc/join_private_room') && method === 'POST') {
@@ -142,9 +145,23 @@ function makeFake() {
       const assigned = palette.find((c) =>
         !activeMembers(target.id).some((m) => m.color === c))!;
       members.push({room_id: target.id, user_id: payload.p_user, color: assigned,
-        join_order: ++joinSeq, connected: true, disconnected_at: null, mic_on: false, left_at: null});
+        join_order: ++joinSeq, connected: true, disconnected_at: null, mic_on: false, left_at: null,
+        is_ready: false});
       target.version += 1;
       return json(target.id);
+    }
+    if (path.endsWith('/rest/v1/rpc/set_room_ready') && method === 'POST') {
+      // Mirrors set_room_ready (202611290003): waiting room, version
+      // check, member check, then flag + room version bump.
+      const target = rooms.find((r) => r.id === payload.p_room);
+      if (!target || target.status === 'closed') return rpcError('ROOM_UNAVAILABLE');
+      if (target.status !== 'waiting') return rpcError('MATCH_ALREADY_STARTED');
+      if (target.version !== payload.p_expected) return rpcError('STALE_ROOM');
+      const member = activeMembers(target.id).find((m) => m.user_id === payload.p_user);
+      if (!member) return rpcError('NOT_A_MEMBER');
+      member.is_ready = payload.p_ready;
+      target.version += 1;
+      return json(target.version);
     }
     if (path.endsWith('/rest/v1/rpc/start_private_match') && method === 'POST') {
       counters.startRpc++;
@@ -160,6 +177,7 @@ function makeFake() {
         return rpcError('NOT_A_MEMBER');
       }
       if (activeMembers(target.id).length !== target.player_count) return rpcError('ROOM_NOT_FULL');
+      if (activeMembers(target.id).some((m) => !m.is_ready)) return rpcError('NOT_READY');
       const id = nextMatchId();
       matches.push({id, room_id: target.id, state: copy(payload.p_state), version: 0,
         action_deadline: new Date(Date.now() + 30000).toISOString()});
@@ -198,7 +216,8 @@ function makeFake() {
         m.room_id === eq('room_id') && m.left_at === null)
         .sort((x, y) => x.join_order - y.join_order)
         .map((m) => ({user_id: m.user_id, color: m.color, join_order: m.join_order,
-          connected: m.connected, disconnected_at: m.disconnected_at, mic_on: m.mic_on}))));
+          connected: m.connected, disconnected_at: m.disconnected_at, mic_on: m.mic_on,
+          is_ready: m.is_ready}))));
     }
     if (path.endsWith('/rest/v1/matches') && method === 'GET') {
       return json(copy(matches.filter((m) => m.room_id === eq('room_id'))
@@ -230,7 +249,7 @@ function makeFake() {
     extra: Partial<MemberRow> = {}): MemberRow => {
     const row: MemberRow = {room_id: roomId, user_id: userId, color,
       join_order: ++joinSeq, connected: true, disconnected_at: null,
-      mic_on: false, left_at: null, ...extra};
+      mic_on: false, left_at: null, is_ready: false, ...extra};
     members.push(row);
     return row;
   };
@@ -438,16 +457,42 @@ Deno.test('AT-52 four friends join by code, match starts with exact human seats,
       assert(fake.counters.startRpc === 0, 'no start before the fourth join');
       assert(fake.matches.length === 0);
 
-      // Fourth friend joins: room fills and the match starts.
+      // Fourth friend joins: room fills but must NOT auto-start
+      // (FR-016). The host start is rejected until everyone is Ready.
       const fourth = await room(req('token-d', {operation: 'join', code: 'AAAAAA'}));
       assert(fourth.status === 200, `fourth join: expected 200, got ${fourth.status}`);
       const fourthBody = await fourth.json() as {
-        room: {status: string};
-        members: Array<{user_id: string; color: string; username: string}>;
+        room: {status: string; version: number};
+        members: Array<{user_id: string; color: string; username: string; is_ready: boolean}>;
         match: {state: GameState} | null};
       assert(fourthBody.members.length === 4, 'exactly four human seats');
-      assert(fourthBody.room.status === 'playing', 'room is playing after the fourth join');
-      assert(fourthBody.match !== null, 'match started on the fourth join');
+      assert(fourthBody.room.status === 'waiting', 'room still waiting after the fourth join');
+      assert(fourthBody.match === null, 'no auto-start on the fourth join');
+      assert(fourthBody.members.every((m) => m.is_ready === false), 'nobody is Ready yet');
+      const early = await room(req('token-a', {operation: 'start', roomId}));
+      assert(early.status === 409, `early start: expected 409, got ${early.status}`);
+      assert((await early.json()).code === 'NOT_READY', 'early start is NOT_READY');
+      assert(fake.counters.startRpc === 0, 'no start committed before Ready');
+      // Every human marks Ready (version-checked), then the host starts.
+      let version = fourthBody.room.version;
+      for (const token of ['token-a', 'token-b', 'token-c', 'token-d']) {
+        const ready = await room(req(token,
+          {operation: 'setReady', roomId, ready: true, expectedVersion: version}));
+        assert(ready.status === 200, `setReady ${token}: expected 200, got ${ready.status}`);
+        version = (await ready.json() as {room: {version: number}}).room.version;
+      }
+      const started = await room(req('token-a', {operation: 'start', roomId}));
+      assert(started.status === 200, `start: expected 200, got ${started.status}`);
+      const startedBody = await started.json() as {
+        room: {status: string};
+        members: Array<{user_id: string; color: string; username: string; is_ready: boolean}>;
+        match: {state: GameState} | null};
+      assert(startedBody.room.status === 'playing', 'room is playing after host start');
+      assert(startedBody.match !== null, 'match started by the host');
+      // From here the original fourth-join assertions apply to the
+      // started snapshot (same seats, usernames and start state).
+      fourthBody.members = startedBody.members;
+      fourthBody.match = startedBody.match;
       // Exact invited seats in join order, SQL colour palette, no bot.
       const seats = fourthBody.members.map((m) => `${m.user_id}:${m.color}`).join(',');
       assert(seats === `${A}:red,${B}:green,${C}:yellow,${D}:blue`, `seats ${seats}`);

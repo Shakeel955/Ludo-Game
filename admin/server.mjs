@@ -6,7 +6,18 @@ import path from 'node:path';
 
 const files={'/':'index.html','/app.js':'app.js','/styles.css':'styles.css'};
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8'};
-export function createAdminServer({url='',publishableKey='',transport=fetch}={}) {
+// Web-hostable admin proxy (ADM-FR-001..030 UI side). Defaults stay
+// localhost-only for development. For web hosting set:
+//   ADMIN_PUBLIC_ORIGIN=https://admin.example.com  (exact origin)
+//   ADMIN_TRUST_PROXY=1   (only behind your own HTTPS reverse proxy)
+//   ADMIN_BIND_HOST=0.0.0.0 (container/proxy setups; default loopback)
+// Tokens never reach the browser: the HttpOnly cookie maps to a
+// server-side session and every /api call re-checks the staff role
+// in the Supabase `admin` edge function.
+export function createAdminServer({url='',publishableKey='',transport=fetch,
+  publicOrigin='',trustProxy=false,sessionTtlMs=8*60*60*1000}={}) {
+  const publicURL=URL.canParse(publicOrigin)?new URL(publicOrigin):null;
+  const publicOriginValue=publicURL?publicURL.origin:'';
   const sessions=new Map(),attempts=new Map();
   let publicKey=publishableKey.startsWith('sb_publishable_');
   if(publishableKey.split('.').length===3){
@@ -46,19 +57,25 @@ export function createAdminServer({url='',publishableKey='',transport=fetch}={})
       res.writeHead(status,{...headers,'content-type':'application/json',...extra});res.end(JSON.stringify(data));
     };
     const host=req.headers.host??'';
-    if(!/^(127\.0\.0\.1|localhost):\d+$/.test(host))return reply({code:'ACCESS_DENIED'},403);
+    const localHost=/^(127\.0\.0\.1|localhost):\d+$/.test(host);
+    if(!localHost&&(!publicURL||host!==publicURL.host))return reply({code:'ACCESS_DENIED'},403);
+    const secureCookie=publicOriginValue.startsWith('https://')||
+      (trustProxy&&req.headers['x-forwarded-proto']==='https');
+    const cookieFlags=`HttpOnly; SameSite=Strict; Path=/${secureCookie?'; Secure':''}`;
     const requestURL=new URL(req.url,`http://${host}`);
     const endpoint=requestURL.pathname;
     try {
       if(req.method==='GET'&&files[endpoint]){
         const file=files[endpoint];
         res.writeHead(200,{...headers,'content-type':types[path.extname(file)]});
-        res.end(await readFile(new URL(`./dist/${file}`,import.meta.url)));return;
+        res.end(await readFile(new URL(`./web/${file}`,import.meta.url)));return;
       }
       if(!endpoint.startsWith('/api/'))return reply({code:'NOT_FOUND'},404);
       if(req.method!=='POST')return reply({code:'METHOD_NOT_ALLOWED'},405);
       // HttpOnly cookie + exact same-origin JSON requests; reject cross-site submissions.
-      if(req.headers.origin!==`http://${host}` || !String(req.headers['content-type']).startsWith('application/json'))return reply({code:'ACCESS_DENIED'},403);
+      const originOk=req.headers.origin===`http://${host}`||
+        (publicOriginValue&&req.headers.origin===publicOriginValue);
+      if(!originOk || !String(req.headers['content-type']).startsWith('application/json'))return reply({code:'ACCESS_DENIED'},403);
       let size=0;const chunks=[];
       for await(const chunk of req){size+=chunk.length;if(size>8192)return reply({code:'REQUEST_TOO_LARGE'},413);chunks.push(chunk);}
       let input;
@@ -67,7 +84,7 @@ export function createAdminServer({url='',publishableKey='',transport=fetch}={})
       const sid=String(req.headers.cookie??'').split(';').map(p=>p.trim()).find(p=>p.startsWith('ludo_admin='))?.slice(11);
       const session=sessions.get(sid);
       if(session&&session.localExpiry<Date.now()){sessions.delete(sid);return reply({code:'ACCESS_DENIED'},401);}
-      const clear={'set-cookie':'ludo_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'};
+      const clear={'set-cookie':`ludo_admin=; ${cookieFlags}; Max-Age=0`};
       if(endpoint==='/api/logout'){
         sessions.delete(sid);
         if(session&&configured)await remote('/auth/v1/logout',session.accessToken,{}).catch(()=>{});
@@ -87,9 +104,9 @@ export function createAdminServer({url='',publishableKey='',transport=fetch}={})
         if(sessions.size>=100)return reply({code:'SERVICE_UNAVAILABLE'},503);
         const key=randomBytes(32).toString('hex');
         sessions.set(key,{accessToken:tokens.access_token,refreshToken:tokens.refresh_token,
-          expiresAt:Date.now()+tokens.expires_in*1000,localExpiry:Date.now()+8*60*60*1000});
+          expiresAt:Date.now()+tokens.expires_in*1000,localExpiry:Date.now()+sessionTtlMs});
         attempts.delete(address);
-        return reply({role:staff.role},200,{'set-cookie':`ludo_admin=${key}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`});
+        return reply({role:staff.role},200,{'set-cookie':`ludo_admin=${key}; ${cookieFlags}; Max-Age=${Math.floor(sessionTtlMs/1000)}`});
       }
       if(!session)return reply({code:'ACCESS_DENIED'},401,clear);
       try {
@@ -119,7 +136,13 @@ export function createAdminServer({url='',publishableKey='',transport=fetch}={})
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const port=Number(process.env.ADMIN_PORT??4040);
-  if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Invalid local port');
-  const server=createAdminServer({url:process.env.SUPABASE_URL,publishableKey:process.env.SUPABASE_PUBLISHABLE_KEY});
-  server.listen(port,'127.0.0.1',()=>console.log(`Local Admin: http://127.0.0.1:${port}`));
+  if(!Number.isInteger(port)||port<1024||port>65535)throw Error('Invalid admin port');
+  const bindHost=process.env.ADMIN_BIND_HOST??'127.0.0.1';
+  const server=createAdminServer({url:process.env.SUPABASE_URL,
+    publishableKey:process.env.SUPABASE_PUBLISHABLE_KEY,
+    publicOrigin:process.env.ADMIN_PUBLIC_ORIGIN??'',
+    trustProxy:process.env.ADMIN_TRUST_PROXY==='1'});
+  server.listen(port,bindHost,()=>console.log(
+    `RollDice Admin: http://${bindHost}:${port}`+
+    (process.env.ADMIN_PUBLIC_ORIGIN?` (public origin ${process.env.ADMIN_PUBLIC_ORIGIN})`:'')));
 }

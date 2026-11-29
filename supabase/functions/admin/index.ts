@@ -50,10 +50,15 @@ export async function handle(request:Request) {
     const page=`limit=${PAGE}&offset=${offset}`;
     const assigned=owner?'':`&assigned_staff=eq.${user}`;
     // ADM-FR-011: bounded queue filters (status/category), server-side.
+    // Scoped to the report-queue operations: `status` means something
+    // else for users (account status) and matches (phase), and
+    // validating it here rejected every filtered user search.
     const reportStatus=typeof input.status==='string'?input.status:'';
     const reportCategory=typeof input.category==='string'?input.category.trim():'';
-    if(reportStatus&&!['open','reviewed','resolved'].includes(reportStatus))throw new ApiError(400,'INVALID_FILTER');
-    if(reportCategory.length>40)throw new ApiError(400,'INVALID_FILTER');
+    if(operation==='reports'||operation==='dashboard'){
+      if(reportStatus&&!['open','reviewed','resolved'].includes(reportStatus))throw new ApiError(400,'INVALID_FILTER');
+      if(reportCategory.length>40)throw new ApiError(400,'INVALID_FILTER');
+    }
     const reportFilters=`${reportStatus?`&status=eq.${reportStatus}`:''}${reportCategory?`&category=eq.${encodeURIComponent(reportCategory)}`:''}`;
     const reportsQuery=`/rest/v1/reports?select=id,match_id,target_id,category,status,assigned_staff,version,created_at&order=created_at.desc${assigned}${reportFilters}`;
     const reports=()=>service!.request(`${reportsQuery}&${page}`);
