@@ -39,6 +39,17 @@ String? roomCodeFromLink(Uri uri) {
   return null;
 }
 
+/// The shareable invite link for a room code (FR-015, AT-05): the
+/// custom-scheme form that [roomCodeFromLink] parses back to the same code.
+/// The code is trimmed and uppercased; a web (`https://…/join/<CODE>`)
+/// link needs the verified domain from G-TECH/G-BACKEND, so it is not
+/// generated here.
+String inviteLinkForCode(String code) => Uri(
+  scheme: 'ludogame',
+  host: 'join',
+  path: '/${code.trim().toUpperCase()}',
+).toString();
+
 /// Persists one pending room code with [SharedPreferencesAsync], following
 /// the storage pattern in `local_match_store.dart` / `settings_store.dart`
 /// (injectable [SnapshotBackend], `ludo.*.v1` key). No new package.

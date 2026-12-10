@@ -37,6 +37,19 @@ Future<void> capture(
   });
 }
 
+/// The game screen is a fixed no-scroll layout: the board fills the leftover
+/// height, so nothing above it may be a scroll view.
+void expectNoBoardScroll(WidgetTester tester) {
+  expect(
+    find.ancestor(
+      of: find.byType(BoardView),
+      matching: find.byType(Scrollable),
+    ),
+    findsNothing,
+    reason: 'The gameplay board must never sit inside a scroll view.',
+  );
+}
+
 void main() {
   setUpAll(() async {
     final config = jsonDecode(
@@ -86,7 +99,8 @@ void main() {
           if (captureDirectory.isNotEmpty) {
             debugDisableShadows = false;
           }
-          final dice = [6, 6, 1].iterator;
+          // The 4th value is Yellow's roll after the 390dp handoff.
+          final dice = [6, 6, 1, 1].iterator;
           await tester.pumpWidget(
             RepaintBoundary(
               key: captureKey,
@@ -122,24 +136,8 @@ void main() {
           final die = tester.getSize(find.byKey(const ValueKey('roll-die')));
           expect(die.width, greaterThanOrEqualTo(44));
           expect(die.height, greaterThanOrEqualTo(44));
-          final scrollable = find
-              .ancestor(
-                of: find.byType(BoardView),
-                matching: find.byType(Scrollable),
-              )
-              .first;
-          tester.state<ScrollableState>(scrollable).position.jumpTo(0);
-          await tester.pump();
+          expectNoBoardScroll(tester);
           if (scale == 1 && size.height >= 800) {
-            expect(
-              tester
-                  .state<ScrollableState>(scrollable)
-                  .position
-                  .maxScrollExtent,
-              0,
-              reason:
-                  'The normal movement controls must fit without scrolling.',
-            );
             expect(
               tester.getBottomRight(find.byKey(const ValueKey('board-token-R4'))).dy,
               lessThanOrEqualTo(size.height - 8),
@@ -152,7 +150,6 @@ void main() {
             await tap(tester, find.byKey(const ValueKey('number-1')));
             await tap(tester, find.byKey(const ValueKey('board-token-R2')));
             // One pending number left: already selected, no chip to tap.
-            tester.state<ScrollableState>(scrollable).position.jumpTo(0);
             await tester.pump();
             await capture(tester, 'gameplay_stack_$suffix');
             await tap(tester, find.byKey(const ValueKey('board-token-R1')));
@@ -192,10 +189,8 @@ void main() {
       );
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       await tap(tester, find.byKey(const ValueKey('roll-die')));
-      final scrollable = Scrollable.of(tester.element(find.byType(BoardView)));
-      scrollable.position.jumpTo(0);
       await tester.pump();
-      expect(scrollable.position.maxScrollExtent, 0);
+      expectNoBoardScroll(tester);
       final board = tester.getRect(find.byType(BoardView));
       expect(board.left, greaterThanOrEqualTo(0));
       expect(board.right, lessThanOrEqualTo(width));
@@ -319,9 +314,7 @@ void main() {
           await tester.tap(find.byKey(const ValueKey('roll-die')));
           await tester.pump();
           // A single pending number is already selected: tap the token.
-          final scroll = Scrollable.of(tester.element(find.byType(BoardView)));
-          scroll.position.jumpTo(scroll.position.maxScrollExtent);
-          await tester.pump();
+          expectNoBoardScroll(tester);
           final id = seat == 0 ? 'R1' : 'Y1';
           await tap(tester, find.byKey(ValueKey('board-token-$id')));
           await tester.pump(const Duration(milliseconds: 250));
@@ -333,16 +326,10 @@ void main() {
           expectDieVisible();
           for (var i = 0; i < 3; i++) {
             expectDieVisible();
-            final offsetBeforeRoll = scroll.position.pixels;
             await tester.tap(find.byKey(const ValueKey('roll-die')));
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 250));
-            expect(
-              scroll.position.pixels,
-              offsetBeforeRoll,
-              reason:
-                  'An already visible die must not trigger extra scrolling.',
-            );
+            expectNoBoardScroll(tester);
             if (i == 0) {
               await capture(tester, 'targeted_bonus_$suffix', pixelRatio: 1);
             }

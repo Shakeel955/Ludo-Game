@@ -123,10 +123,19 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tap(tester, find.text('Change Photo'));
-      // compute uses a real worker isolate; allow it to complete outside the fake clock.
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-      });
+      // compute uses a real worker isolate; allow it to complete outside the
+      // fake clock. Poll rather than sleep a fixed time: under a loaded,
+      // parallel test run the isolate can take well over 300ms.
+      for (
+        var i = 0;
+        i < 100 && find.text('Save Changes').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        });
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
       await tap(tester, find.text('Save Changes'));
       expect(profiles.profile.photoPending, isTrue);

@@ -1283,7 +1283,19 @@ class _GameScreenState extends State<GameScreen>
                             ),
                           ),
                         );
-                    return Padding(
+                    // The top player row is laid out as a fixed-height
+                    // placeholder in the Column but PAINTED after the
+                    // board (Positioned in the outer Stack). On short
+                    // screens the die label overlays just below the 64dp
+                    // die; painting the row first hid that label under
+                    // the board ("Tap to ro…", owner report 2026-12-09).
+                    // Layout — and so the maximum board size — is
+                    // unchanged.
+                    const topRowOffset = 2.0 + 14 + 1 + 3 + 2;
+                    final topColors = [PlayerColor.red, PlayerColor.green];
+                    return Stack(
+                      children: [
+                        Padding(
                       padding: const EdgeInsets.fromLTRB(
                         sidePad,
                         2,
@@ -1328,10 +1340,7 @@ class _GameScreenState extends State<GameScreen>
                                 ),
                               ),
                               const SizedBox(height: 2),
-                              fittedRow([
-                                PlayerColor.red,
-                                PlayerColor.green,
-                              ]),
+                              SizedBox(height: rowHeightFor(topColors)),
                               const SizedBox(height: 1),
                               Expanded(
                                 child: Stack(
@@ -1413,6 +1422,14 @@ class _GameScreenState extends State<GameScreen>
                               ),
                             ],
                       ),
+                        ),
+                        Positioned(
+                          top: topRowOffset,
+                          left: sidePad,
+                          right: sidePad,
+                          child: fittedRow(topColors),
+                        ),
+                      ],
                     );
                   },
                 ),
@@ -1814,19 +1831,40 @@ class _GameScreenState extends State<GameScreen>
                   left: bottom ? 0 : null,
                   right: bottom ? null : 0,
                   width: 150,
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      dieLabelText,
-                      key: const ValueKey('die-label'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: bottom ? TextAlign.left : TextAlign.right,
-                      style: const TextStyle(
-                        color: gold,
-                        fontSize: 11,
-                        height: 1.2,
-                        fontWeight: FontWeight.w700,
+                  // On short screens this label can sit over the board's
+                  // yard edge (the top row paints after the board), so it
+                  // gets a navy pill for contrast and never takes taps.
+                  child: IgnorePointer(
+                    child: Align(
+                      alignment: bottom
+                          ? Alignment.centerLeft
+                          : Alignment.centerRight,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: navy.withValues(alpha: .88),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              dieLabelText,
+                              key: const ValueKey('die-label'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: bottom
+                                  ? TextAlign.left
+                                  : TextAlign.right,
+                              style: const TextStyle(
+                                color: gold,
+                                fontSize: 11,
+                                height: 1.2,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
