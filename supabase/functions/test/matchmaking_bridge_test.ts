@@ -52,6 +52,8 @@ function makeMatchmakingFake() {
     const path = u.pathname;
     const q = u.searchParams;
     const method = options?.method ?? 'GET';
+    // Enqueue's one-active-room guard: nobody here is seated elsewhere.
+    if (path.endsWith('/rest/v1/room_members') && method === 'GET') return json([]);
     const rawHeaders = (options as {headers?: unknown} | undefined)?.headers;
     const auth = rawHeaders instanceof Headers
       ? rawHeaders.get('authorization') ?? ''

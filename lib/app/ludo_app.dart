@@ -613,6 +613,17 @@ class PageShell extends StatelessWidget {
                 ),
             leading: leading,
             actions: actions,
+            // Deep navy gradient with a faint gold sheen at the top edge.
+            flexibleSpace: const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF1B3B6B), navy, Color(0xFF0A1B36)],
+                  stops: [0, .55, 1],
+                ),
+              ),
+            ),
             bottom: PreferredSize(
               preferredSize: const Size.fromHeight(18),
               child: SizedBox(
@@ -657,14 +668,26 @@ class PageShell extends StatelessWidget {
                 )
               : Material(
                   color: ivory,
-                  child: SafeArea(
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 480),
-                        child: child,
+                  // The backdrop is a sibling painted under the page (not
+                  // an opaque box between ListTiles and this Material), so
+                  // ink splashes stay visible (see the note above).
+                  child: Stack(
+                    children: [
+                      const Positioned.fill(
+                        child: IgnorePointer(
+                          child: CustomPaint(painter: LuxuryBackdrop()),
+                        ),
                       ),
-                    ),
+                      SafeArea(
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 480),
+                            child: child,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
         ),
@@ -672,6 +695,84 @@ class PageShell extends StatelessWidget {
     ),
   );
 }
+
+/// Light-page backdrop: a warm champagne glow from the top and a faint
+/// gold diamond lattice, so pages read as a crafted surface rather than
+/// a flat fill. Purely decorative and very low contrast.
+class LuxuryBackdrop extends CustomPainter {
+  const LuxuryBackdrop();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = const RadialGradient(
+          center: Alignment(0, -1.1),
+          radius: 1.25,
+          colors: [Color(0xFFFFFBF1), ivory, Color(0xFFF1E7D3)],
+          stops: [0, .55, 1],
+        ).createShader(rect),
+    );
+    final lattice = Paint()
+      ..color = gold.withValues(alpha: .07)
+      ..strokeWidth = 1;
+    const step = 36.0;
+    for (var x = -size.height; x < size.width; x += step) {
+      canvas.drawLine(Offset(x, 0), Offset(x + size.height, size.height), lattice);
+      canvas.drawLine(
+        Offset(x + size.height, 0),
+        Offset(x, size.height),
+        lattice,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(LuxuryBackdrop oldDelegate) => false;
+}
+
+/// Metallic gold call-to-action style (primary actions only).
+ButtonStyle luxuryGoldButtonStyle() => FilledButton.styleFrom(
+  foregroundColor: navy,
+  backgroundColor: const Color(0xFFD9A93E),
+  minimumSize: const Size(48, 56),
+  elevation: 0,
+  textStyle: const TextStyle(
+    fontFamily: 'Roboto',
+    fontSize: 18,
+    fontWeight: FontWeight.w800,
+    letterSpacing: .4,
+  ),
+  shape: RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(18),
+    side: const BorderSide(color: Color(0xFF9A6B14), width: 1.5),
+  ),
+).copyWith(
+  backgroundBuilder: (context, states, child) => DecoratedBox(
+    decoration: BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: states.contains(WidgetState.disabled)
+            ? const [Color(0xFFE5DCC6), Color(0xFFD3C8AE)]
+            : states.contains(WidgetState.pressed)
+            ? const [Color(0xFFD9A93E), Color(0xFFB98322)]
+            : const [Color(0xFFF8E7A8), Color(0xFFE2B552), Color(0xFFC08A26)],
+      ),
+      boxShadow: states.contains(WidgetState.disabled)
+          ? null
+          : const [
+              BoxShadow(
+                color: Color(0x55B98322),
+                blurRadius: 16,
+                offset: Offset(0, 6),
+              ),
+            ],
+    ),
+    child: child,
+  ),
+);
 
 /// Shared premium UI helpers (Prototype #2, UI-00..22): one card style,
 /// one section-title style and one banner style for every screen, so the
@@ -981,11 +1082,18 @@ class _Welcome extends StatelessWidget {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(color: gold, width: 3),
-                        boxShadow: const [
+                        boxShadow: [
+                          // Gold halo, then a deep drop shadow: the board
+                          // floats like a showpiece.
                           BoxShadow(
-                            color: Color(0x3310233F),
-                            blurRadius: 24,
-                            offset: Offset(0, 12),
+                            color: gold.withValues(alpha: .45),
+                            blurRadius: 36,
+                            spreadRadius: 2,
+                          ),
+                          const BoxShadow(
+                            color: Color(0x4410233F),
+                            blurRadius: 28,
+                            offset: Offset(0, 16),
                           ),
                         ],
                       ),
@@ -1000,11 +1108,7 @@ class _Welcome extends StatelessWidget {
                 ),
               ),
               FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: navy,
-                  foregroundColor: ivory,
-                  side: const BorderSide(color: gold, width: 2),
-                ),
+                style: luxuryGoldButtonStyle(),
                 onPressed: () => Navigator.pushNamed(context, '/modes'),
                 icon: const Icon(Icons.play_arrow_rounded),
                 label: const Text('Play as Guest'),
@@ -1311,8 +1415,8 @@ class _ModeHub extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: 16),
     child: Material(
       color: Colors.white,
-      elevation: onTap == null ? 0 : 3,
-      shadowColor: const Color(0x2210233F),
+      elevation: onTap == null ? 0 : 6,
+      shadowColor: const Color(0x4010233F),
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
@@ -1339,13 +1443,32 @@ class _ModeHub extends StatelessWidget {
               opacity: onTap == null ? 0.58 : 1,
               child: Row(
                 children: [
+                  // Jewel tile: a glossy gradient in the mode's colour.
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: color.withValues(alpha: .12),
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Color.lerp(color, Colors.white, .25)!,
+                          Color.lerp(color, navy, .25)!,
+                        ],
+                      ),
                       borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: gold.withValues(alpha: .8),
+                        width: 1.5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: color.withValues(alpha: .35),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
                     ),
-                    child: Icon(icon, color: color, size: 30),
+                    child: Icon(icon, color: Colors.white, size: 30),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -1645,10 +1768,7 @@ class _SetupState extends State<_Setup> {
           ),
           const SizedBox(height: 24),
           FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: gold,
-              foregroundColor: navy,
-            ),
+            style: luxuryGoldButtonStyle(),
             onPressed: !valid
                 ? null
                 : () {

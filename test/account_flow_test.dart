@@ -12,6 +12,7 @@ class AccountsFixture implements AccountGateway {
   final requests = <String>[];
   String? id;
   bool fail = false;
+  AccountError? authError;
   @override
   bool get configured => true;
   @override
@@ -24,6 +25,7 @@ class AccountsFixture implements AccountGateway {
   Future<void> signIn(String email, String password) async {
     requests.add('sign-in');
     if (fail) throw StateError('private-provider-detail');
+    if (authError != null) throw authError!;
     id = 'fixture-user';
     events.add(false);
   }
@@ -36,6 +38,11 @@ class AccountsFixture implements AccountGateway {
   @override
   Future<void> resetPassword(String email) async {
     requests.add('reset');
+  }
+
+  @override
+  Future<void> resendConfirmation(String email) async {
+    requests.add('resend');
   }
 
   @override
@@ -150,4 +157,43 @@ void main() {
       await accounts.events.close();
     },
   );
+
+  test('Auth error codes map to clear player text', () {
+    expect(accountErrorFor('invalid_credentials').message,
+        contains('Wrong email or password'));
+    expect(accountErrorFor('email_not_confirmed').needsConfirmation, isTrue);
+    expect(accountErrorFor('user_already_exists').message,
+        contains('already exists'));
+    expect(accountErrorFor('over_request_rate_limit').message,
+        contains('Too many attempts'));
+    expect(accountErrorFor(null, '429').message, contains('Too many'));
+    expect(accountErrorFor('something_new').message,
+        contains('Could not complete this request'));
+  });
+
+  testWidgets('Unconfirmed email: clear reason and a working resend button', (
+    tester,
+  ) async {
+    final accounts = AccountsFixture()
+      ..authError = accountErrorFor('email_not_confirmed');
+    await tester.pumpWidget(MainApp(accounts: accounts));
+    await tap(tester, find.widgetWithText(OutlinedButton, 'Sign In'));
+    await tester.enterText(
+      find.byKey(const ValueKey('account-email')),
+      'player@example.test',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('account-password')),
+      'fixture-password',
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, find.widgetWithText(FilledButton, 'Sign In'));
+    expect(find.textContaining('not confirmed yet'), findsOneWidget);
+    await tap(tester, find.byKey(const ValueKey('account-resend')));
+    expect(accounts.requests, contains('resend'));
+    expect(find.textContaining('new confirmation link'), findsOneWidget);
+    expect(find.byKey(const ValueKey('account-resend')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await accounts.events.close();
+  });
 }

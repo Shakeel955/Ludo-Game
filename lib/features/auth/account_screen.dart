@@ -37,6 +37,7 @@ class _AccountScreenState extends State<AccountScreen> {
   /// FR-048: registration requires reading the privacy notice first.
   bool privacyAccepted = false;
   String? message;
+  bool needsConfirmation = false;
   @override
   void dispose() {
     email.dispose();
@@ -69,6 +70,7 @@ class _AccountScreenState extends State<AccountScreen> {
     setState(() {
       busy = true;
       message = null;
+      needsConfirmation = false;
     });
     try {
       switch (current) {
@@ -88,15 +90,53 @@ class _AccountScreenState extends State<AccountScreen> {
               'If eligible, a reset link has been sent to your email.',
         );
       } else if (widget.accounts.userId == null) {
-        setState(() => message = 'Check your email to confirm your account.');
+        // Account created but not confirmed: move to Sign In with the
+        // email kept, so the player can sign in right after confirming.
+        setState(() {
+          current = AccountForm.signIn;
+          password.clear();
+          message =
+              'Check your email to confirm your account, then sign in here.';
+        });
       } else {
         Navigator.pushReplacementNamed(context, widget.successRoute);
       }
+    } on AccountError catch (e) {
+      if (mounted) {
+        setState(() {
+          message = e.message;
+          needsConfirmation = e.needsConfirmation;
+        });
+      }
     } catch (_) {
+      // Unknown failures never leak provider details to the player.
       if (mounted) {
         setState(
-          () => message = 'Could not complete this request. Check your details or try again.',
+          () => message =
+              'Could not complete this request. Check your details or try again.',
         );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> resend() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await widget.accounts.resendConfirmation(email.text);
+      if (mounted) {
+        setState(() {
+          needsConfirmation = false;
+          message = 'Check your email: we sent a new confirmation link.';
+        });
+      }
+    } on AccountError catch (e) {
+      if (mounted) setState(() => message = e.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => message = 'Could not send the email. Try again later.');
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -233,6 +273,16 @@ class _AccountScreenState extends State<AccountScreen> {
                     ? LudogameSuccessBanner(message!)
                     : LudogameErrorBanner(message!),
               ),
+            if (needsConfirmation && current == AccountForm.signIn)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: OutlinedButton.icon(
+                  key: const ValueKey('account-resend'),
+                  onPressed: busy ? null : resend,
+                  icon: const Icon(Icons.mark_email_unread_outlined),
+                  label: const Text('Resend confirmation email'),
+                ),
+              ),
             FilledButton(
               onPressed: busy || !widget.accounts.configured ? null : submit,
               child: Text(busy ? 'Please wait…' : title),
@@ -247,6 +297,7 @@ class _AccountScreenState extends State<AccountScreen> {
                           : () => setState(() {
                               current = AccountForm.register;
                               message = null;
+                              needsConfirmation = false;
                             }),
                       child: const Text('Create Account'),
                     ),
@@ -258,6 +309,7 @@ class _AccountScreenState extends State<AccountScreen> {
                           : () => setState(() {
                               current = AccountForm.reset;
                               message = null;
+                              needsConfirmation = false;
                             }),
                       child: const Text('Forgot Password?'),
                     ),
@@ -271,6 +323,7 @@ class _AccountScreenState extends State<AccountScreen> {
                     : () => setState(() {
                         current = AccountForm.signIn;
                         message = null;
+                        needsConfirmation = false;
                       }),
                 child: const Text('Back to Sign In'),
               ),

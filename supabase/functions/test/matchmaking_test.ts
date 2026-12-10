@@ -38,6 +38,7 @@ type MatchRow = {id: string; mode: string; seat_count: number; seats: SeatRow[]}
 function makeFake() {
   const tickets: TicketRow[] = [];
   const matches: MatchRow[] = [];
+  const busy = new Set<string>(); // users seated in a waiting/playing room
   let seq = 0;
   const base = Date.now();
   const stamp = () => new Date(base + (++seq) * 1000).toISOString();
@@ -46,6 +47,10 @@ function makeFake() {
     const path = u.pathname;
     const q = u.searchParams;
     const method = options?.method ?? 'GET';
+    if (path.endsWith('/rest/v1/room_members') && method === 'GET') {
+      const user = (q.get('user_id') ?? '').replace(/^eq\./, '');
+      return json(busy.has(user) ? [{room_id: 'room-1', rooms: {status: 'playing'}}] : []);
+    }
     const rawHeaders = (options as {headers?: unknown} | undefined)?.headers;
     const auth = rawHeaders instanceof Headers
       ? rawHeaders.get('authorization') ?? ''
@@ -131,7 +136,7 @@ function makeFake() {
     }
     throw Error(`Unexpected request: ${method} ${path}?${q.toString()}`);
   };
-  return {tickets, matches, fetch};
+  return {tickets, matches, busy, fetch};
 }
 
 async function withFake<T>(fn: (fake: ReturnType<typeof makeFake>) => Promise<T>): Promise<T> {
@@ -193,6 +198,20 @@ Deno.test('Matchmaking double-enqueue returns 409 ALREADY_SEARCHING', async () =
     assert(second.status === 409, `second enqueue ${second.status}`);
     assert(second.body.code === 'ALREADY_SEARCHING', `code ${second.body.code}`);
     assert(fake.tickets.length === 1, 'only one active ticket per player');
+  });
+});
+
+Deno.test('Player seated in a live room cannot enqueue (409 ALREADY_IN_ROOM)', async () => {
+  await withFake(async (fake) => {
+    fake.busy.add(A);
+    const blocked = await enqueue(A, {mode: 'individual', seatCount: 3, humanSeats: 2, aiSeats: 1});
+    assert(blocked.status === 409, `status ${blocked.status}`);
+    assert(blocked.body.code === 'ALREADY_IN_ROOM', `code ${blocked.body.code}`);
+    // The partner is never paired with the busy player, so no match
+    // can be stranded without a room.
+    const partner = await enqueue(B, {mode: 'individual', seatCount: 3, humanSeats: 2, aiSeats: 1});
+    assert(partner.status === 200 && partner.body.ticket.status === 'searching');
+    assert(fake.tickets.length === 1 && fake.matches.length === 0);
   });
 });
 

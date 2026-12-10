@@ -64,3 +64,8 @@ server/.env
 .env
 .env.*
 !.env.example
+
+# Local / generated files — not part of the project
+LudoProject/
+**/local.properties
+windows/flutter/ephemeral/

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart' show FontLoader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ludo_mobile/main.dart';
+import 'package:ludo_mobile/core/rules/board_geometry.dart';
 import 'package:ludo_mobile/core/rules/match_state.dart';
 import 'package:ludo_mobile/core/rules/rules_engine.dart';
 import 'package:ludo_mobile/features/game_board/board_view.dart';
@@ -346,5 +347,67 @@ void main() {
         },
       );
     }
+  }
+
+  for (final size in const [Size(360, 640), Size(390, 844)]) {
+    testWidgets('Results screen shows places, WINNER and LOSER at $size', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final previousShadows = debugDisableShadows;
+      if (captureDirectory.isNotEmpty) debugDisableShadows = false;
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: captureKey,
+          child: MainApp(
+            rollDice: () => 1,
+            matchFactory: (red, yellow) => MatchState(
+              players: [
+                PlayerState(
+                  color: PlayerColor.red,
+                  name: red,
+                  progress: const [56, 56, 56, 55],
+                  hasCaptured: true,
+                ),
+                PlayerState(
+                  color: PlayerColor.green,
+                  name: 'Green',
+                  progress: const [56, 56, 56, 56],
+                  hasCaptured: true,
+                ),
+                PlayerState(
+                  color: PlayerColor.yellow,
+                  name: yellow,
+                  progress: const [20, 3, -1, -1],
+                ),
+              ],
+              ranks: const [PlayerColor.green],
+              phase: TurnPhase.rolling,
+            ),
+          ),
+        ),
+      );
+      await tap(tester, find.text('Play as Guest'));
+      await tap(tester, find.text('Same Phone'));
+      await tap(tester, find.text('Start Game'));
+      await tap(tester, find.byKey(const ValueKey('roll-die')));
+      await tap(tester, find.byKey(const ValueKey('board-token-R4')));
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+      expect(find.text('Match Results'), findsOneWidget);
+      expect(find.textContaining('WINNER'), findsWidgets);
+      expect(find.textContaining('LOSER'), findsWidgets);
+      await capture(
+        tester,
+        'results_${size.width.toInt()}x${size.height.toInt()}',
+        pixelRatio: 1,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      if (captureDirectory.isNotEmpty) debugDisableShadows = previousShadows;
+    });
   }
 }

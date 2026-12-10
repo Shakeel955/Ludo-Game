@@ -3,20 +3,16 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import '../core/rules/match_state.dart';
+import 'game_audio.dart';
 import 'settings_store.dart';
 
-/// Sound and haptic feedback driven by the Settings toggles (FR-043).
+/// Sound, music and haptic feedback driven by the Settings toggles (FR-043).
 ///
-/// There is no audio package or audio asset in the repo, so sound and
-/// vibration use only built-in Flutter channels: [SystemSound] for a click
-/// and [HapticFeedback] for light/heavy impacts. Both are wrapped so a
-/// platform-channel error can never escape into the game — the same
-/// swallow-errors approach [SettingsStore.load] uses for storage.
-///
-/// Music has no source yet: no music asset or engine exists, so
-/// [startMusic]/[stopMusic] are documented no-ops until one is added.
-/// Music-off therefore trivially means no music today, and music-on
-/// changes nothing audible yet.
+/// Sound effects and the music loop are original WAV assets played through
+/// [GameAudio] (see `tool/make_audio.mjs`). Vibration uses
+/// [HapticFeedback]. Every output is wrapped so a platform error can never
+/// escape into the game — the same swallow-errors approach
+/// [SettingsStore.load] uses for storage.
 typedef SoundPlayer = void Function();
 typedef HapticPlayer = void Function();
 
@@ -24,16 +20,25 @@ class GameFeedback {
   GameFeedback({
     SettingsStore? store,
     SoundPlayer? playSound,
+    GameAudio? audio,
     HapticPlayer? vibrate,
     HapticPlayer? vibrateHeavy,
-  }) : _playSound = playSound ?? _playClick,
+  }) : _playSound = playSound, // ignore: prefer_initializing_formals
+       _audio = audio ?? defaultAudio,
        _vibrate = vibrate ?? _lightImpact,
        _vibrateHeavy = vibrateHeavy ?? _heavyImpact {
     _store = store;
   }
 
+  /// The audio used when none is injected. Silent until `main()` switches
+  /// it to the real players, so widget tests never touch audio plugins.
+  static GameAudio defaultAudio = const SilentAudio();
+
   late final SettingsStore? _store;
-  final SoundPlayer _playSound;
+
+  /// Test hook: when set, every sound effect calls this instead of audio.
+  final SoundPlayer? _playSound;
+  final GameAudio _audio;
   final HapticPlayer _vibrate;
   final HapticPlayer _vibrateHeavy;
 
@@ -66,16 +71,32 @@ class GameFeedback {
     _settings = settings;
   }
 
-  /// A die was rolled: a click, plus a light haptic.
+  void _sound(Sfx sfx) {
+    if (!soundOn) return;
+    final hook = _playSound;
+    if (hook != null) {
+      hook();
+    } else {
+      _audio.play(sfx);
+    }
+  }
+
+  /// A die was rolled: the dice rattle, plus a light haptic.
   void diceRolled() {
-    if (soundOn) _playSound();
+    _sound(Sfx.dice);
     if (vibrationOn) _vibrate();
   }
 
-  /// A token moved: a click, plus a light haptic — or a heavy haptic
-  /// when the move captured an opponent's token.
-  void tokenMoved({required bool captured}) {
-    if (soundOn) _playSound();
+  /// A token moved: a step sound and light haptic — or the capture sound
+  /// and a heavy haptic when it captured; a chime when it reached home.
+  void tokenMoved({required bool captured, bool finished = false}) {
+    _sound(
+      captured
+          ? Sfx.capture
+          : finished
+          ? Sfx.home
+          : Sfx.move,
+    );
     if (vibrationOn) {
       if (captured) {
         _vibrateHeavy();
@@ -85,13 +106,18 @@ class GameFeedback {
     }
   }
 
-  /// No music source exists yet, so starting music is a no-op. Kept as a
-  /// named gate so the music toggle has somewhere to land when a music
-  /// engine is added, instead of the toggle silently doing nothing.
-  void startMusic() {}
+  /// The match ended with a winner: the win fanfare.
+  void matchWon() {
+    _sound(Sfx.win);
+    if (vibrationOn) _vibrateHeavy();
+  }
 
-  /// No music source exists yet, so stopping music is a no-op.
-  void stopMusic() {}
+  /// Starts the background music loop if the Music setting is on.
+  void startMusic() {
+    if (musicOn) _audio.startMusic();
+  }
+
+  void stopMusic() => _audio.stopMusic();
 
   /// The duration to use for a motion of [normal] length. Reduced motion
   /// collapses it to zero, so one-shot animations (die tumble, turn
@@ -111,6 +137,8 @@ class GameFeedback {
     var rolled = false;
     var moved = false;
     var captured = false;
+    var finished = false;
+    var won = false;
     for (final event in newEvents) {
       switch (event.type) {
         case 'DIE_ROLLED':
@@ -120,6 +148,10 @@ class GameFeedback {
         case 'TOKEN_CAPTURED':
         case 'PAIR_BREAK_CAPTURE':
           captured = true;
+        case 'TOKEN_FINISHED':
+          finished = true;
+        case 'MATCH_FINISHED':
+          won = true;
       }
     }
     // A transition that moved a token without a readable event log (for
@@ -129,7 +161,11 @@ class GameFeedback {
       moved = true;
     }
     if (rolled) diceRolled();
-    if (moved) tokenMoved(captured: captured);
+    if (won) {
+      matchWon();
+    } else if (moved) {
+      tokenMoved(captured: captured, finished: finished);
+    }
   }
 
   static bool _progressChanged(MatchState oldState, MatchState newState) {
@@ -142,12 +178,6 @@ class GameFeedback {
       }
     }
     return false;
-  }
-
-  static void _playClick() {
-    try {
-      SystemSound.play(SystemSoundType.click).then((_) {}, onError: (_) {});
-    } catch (_) {}
   }
 
   static void _lightImpact() {

@@ -158,7 +158,14 @@ class SupabaseMatchmaking implements MatchmakingGateway {
   }
 
   Future<Map<String, dynamic>> _request(Map<String, Object?> body) async {
-    final response = await client.functions.invoke('matchmaking', body: body);
+    final FunctionResponse response;
+    try {
+      response = await client.functions.invoke('matchmaking', body: body);
+    } on FunctionException catch (e) {
+      final details = e.details;
+      final code = details is Map ? details['code'] : null;
+      throw StateError(matchmakingErrorMessage(code is String ? code : null));
+    }
     if (response.status != 200 || response.data is! Map) {
       throw StateError(
         'Matchmaking is not available yet. The live matchmaking service '
@@ -256,3 +263,14 @@ class SupabaseMatchmaking implements MatchmakingGateway {
   @override
   MatchmakingTicket? ticket(String ticketId) => null;
 }
+
+/// Player-facing text for a matchmaking error code from the server.
+String matchmakingErrorMessage(String? code) => switch (code) {
+      'ALREADY_IN_ROOM' =>
+        'You are still in another game. Finish or leave it, then search again.',
+      'ALREADY_SEARCHING' => 'You are already searching for a match.',
+      'SANCTIONED' =>
+        'Your account cannot join matches right now.',
+      'INVALID_REQUEST' => 'That match setup is not available.',
+      _ => 'Could not start the search. Check your connection and retry.',
+    };

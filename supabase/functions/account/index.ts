@@ -49,7 +49,14 @@ export async function handle(request: Request) {
       // rather than deleting the auth user and orphaning the case.
       throw new ApiError(409,'DELETE_BLOCKED');
     }
-    await service.request(`/auth/v1/admin/users/${user}`, {method:'DELETE'});
+    // Soft delete: GoTrue keeps an anonymized auth row (sign-in
+    // impossible, sessions and identities revoked), so match history,
+    // chat and report rows that reference auth.users keep a valid
+    // foreign key. A hard delete failed for every player who had ever
+    // joined a room (found by live E2E).
+    await service.request(`/auth/v1/admin/users/${user}`, {
+      method:'DELETE', body: JSON.stringify({should_soft_delete: true}),
+    });
     return reply({deleted: true});
   } catch (error) { return failure(error); }
 }

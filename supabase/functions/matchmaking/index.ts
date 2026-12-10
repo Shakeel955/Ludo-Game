@@ -335,6 +335,13 @@ export async function handle(request: Request) {
       const existing: Ticket[] = await service.request(
         `/rest/v1/matchmaking_tickets?user_id=eq.${user}&status=eq.searching&select=id`);
       if (existing[0]) throw new ApiError(409,'ALREADY_SEARCHING');
+      // One active room per player (same guard as create/join and the
+      // bridge). Without this a player still seated in a live match is
+      // paired, the bridge refuses with ALREADY_IN_ROOM, and the partner's
+      // ticket is stranded as matched with no room (found by live E2E).
+      const active = await service.request(
+        `/rest/v1/room_members?user_id=eq.${user}&left_at=is.null&rooms.status=in.(waiting,playing)&select=room_id,rooms!inner(status)&limit=1`);
+      if (active[0]) throw new ApiError(409,'ALREADY_IN_ROOM');
       const created: Ticket[] = await service.request('/rest/v1/matchmaking_tickets', {
         method:'POST',
         headers:{Prefer:'return=representation'},

@@ -43,6 +43,8 @@ class ExpiringAccounts implements AccountGateway {
   @override
   Future<void> resetPassword(String email) async {}
   @override
+  Future<void> resendConfirmation(String email) async {}
+  @override
   Future<void> updatePassword(String password) async {}
   @override
   Future<void> signOut() async => expire();

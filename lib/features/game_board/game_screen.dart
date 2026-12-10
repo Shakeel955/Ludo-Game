@@ -270,6 +270,9 @@ class _GameScreenState extends State<GameScreen>
   late String _adMatchId = widget.online?.snapshot.matchId ?? _actionId();
   String? _adRecordedFor;
   bool _resultLeaving = false;
+
+  /// Width of the gameplay pane (board-hugging), set during layout.
+  double? _paneWidth;
   SocialSession? _social;
   bool _chatOpen = false;
 
@@ -300,8 +303,16 @@ class _GameScreenState extends State<GameScreen>
     widget.online?.addListener(_serverChanged);
     if (widget.online != null) {
       final gateway = widget.online!.gateway;
-      _social = widget.social ?? SocialSession(gateway is SupabaseRooms
-          ? SupabaseCommunication(gateway.client, widget.online!.snapshot.matchId!) : null);
+      _social =
+          widget.social ??
+          SocialSession(
+            gateway is SupabaseRooms
+                ? SupabaseCommunication(
+                    gateway.client,
+                    widget.online!.snapshot.matchId!,
+                  )
+                : null,
+          );
       _social!.addListener(_socialChanged);
     }
     if (widget.feedback != null) {
@@ -427,8 +438,7 @@ class _GameScreenState extends State<GameScreen>
     }
     // Never cut a goti hop short: wait for it, then continue.
     if (_moveAnimation != null) {
-      final wait =
-          _moveAnimation!.duration + const Duration(milliseconds: 80);
+      final wait = _moveAnimation!.duration + const Duration(milliseconds: 80);
       _aiTimer = Timer(wait, () {
         _aiTimer = null;
         if (mounted) _scheduleAi();
@@ -760,11 +770,7 @@ class _GameScreenState extends State<GameScreen>
   /// Small state label under the active player's die: whose die it is and
   /// what it is doing right now. Null when the player is not active (their
   /// die is not shown at all — FR-033, one die beside the current player).
-  String? _dieLabel(
-    PlayerState player,
-    bool active,
-    VoidCallback? dieAction,
-  ) {
+  String? _dieLabel(PlayerState player, bool active, VoidCallback? dieAction) {
     if (!active) return null;
     final base = _dieLabelBase(player, dieAction);
     // Online turn timer rides on the die label (it used to be a separate
@@ -929,7 +935,10 @@ class _GameScreenState extends State<GameScreen>
     final next = widget.online!.state;
     if (next?.phase == TurnPhase.finished) {
       _social?.closeVoice();
-      if (_chatOpen) { _chatOpen = false; Navigator.pop(context); }
+      if (_chatOpen) {
+        _chatOpen = false;
+        Navigator.pop(context);
+      }
     }
     if (next != null && next.version >= state.version) {
       _apply(next);
@@ -937,12 +946,20 @@ class _GameScreenState extends State<GameScreen>
       setState(() {});
     }
   }
-  void _socialChanged() { if (mounted) { setState(() {}); } }
+
+  void _socialChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
   /// FR-066/UI-11: Chat opens a right-side slide-in drawer (not a bottom
   /// sheet). The barrier blocks board taps underneath; X Close (in the
   /// drawer) returns the unoccluded board with the draft intact.
   Future<void> _openChat() async {
-    if (_chatOpen || _social == null || state.phase == TurnPhase.finished) return;
+    if (_chatOpen || _social == null || state.phase == TurnPhase.finished) {
+      return;
+    }
     _chatOpen = true;
     await showGeneralDialog<void>(
       context: context,
@@ -975,35 +992,55 @@ class _GameScreenState extends State<GameScreen>
     );
     _chatOpen = false;
   }
+
   Widget _localSocialControls() {
     // FR-043: the microphone toggle gates transmitting. When it is off in
     // Settings the mic button is disabled and says so; the speaker and
     // chat controls are unaffected.
     final micAllowed = _feedback.microphoneAllowed;
-    return Row(mainAxisSize: MainAxisSize.min,
-    key: ValueKey('local-controls-${widget.online!.localColor.name}'), children: [
-      SizedBox.square(dimension: 44, child: IconButton(
-        tooltip: !micAllowed
-            ? 'Microphone is off in Settings'
-            : _social!.micOn
-            ? 'Mic On'
-            : 'Mic Off',
-        onPressed: !micAllowed || _social!.voiceBusy
-            ? null
-            : _social!.toggleMic,
-        color: _social!.micOn ? gold : ivory, iconSize: 22,
-        icon: Icon(_social!.micOn ? Icons.mic : Icons.mic_off))),
-      SizedBox.square(dimension: 44, child: IconButton(
-        tooltip: 'Open Match Chat', onPressed: _openChat,
-        color: ivory, iconSize: 22, icon: const Icon(Icons.chat_bubble_outline))),
-      SizedBox.square(dimension: 44, child: IconButton(
-        tooltip: _social!.speakerOn ? 'Speaker On' : 'Speaker Off',
-        onPressed: _social!.voiceBusy ? null : _social!.toggleSpeaker,
-        color: _social!.speakerOn ? gold : ivory, iconSize: 22,
-        icon: Icon(_social!.speakerOn ? Icons.volume_up : Icons.volume_off))),
-    ]);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      key: ValueKey('local-controls-${widget.online!.localColor.name}'),
+      children: [
+        SizedBox.square(
+          dimension: 44,
+          child: IconButton(
+            tooltip: !micAllowed
+                ? 'Microphone is off in Settings'
+                : _social!.micOn
+                ? 'Mic On'
+                : 'Mic Off',
+            onPressed: !micAllowed || _social!.voiceBusy
+                ? null
+                : _social!.toggleMic,
+            color: _social!.micOn ? gold : ivory,
+            iconSize: 22,
+            icon: Icon(_social!.micOn ? Icons.mic : Icons.mic_off),
+          ),
+        ),
+        SizedBox.square(
+          dimension: 44,
+          child: IconButton(
+            tooltip: 'Open Match Chat',
+            onPressed: _openChat,
+            color: ivory,
+            iconSize: 22,
+            icon: const Icon(Icons.chat_bubble_outline),
+          ),
+        ),
+        SizedBox.square(
+          dimension: 44,
+          child: IconButton(
+            tooltip: _social!.speakerOn ? 'Speaker On' : 'Speaker Off',
+            onPressed: _social!.voiceBusy ? null : _social!.toggleSpeaker,
+            color: _social!.speakerOn ? gold : ivory,
+            iconSize: 22,
+            icon: Icon(_social!.speakerOn ? Icons.volume_up : Icons.volume_off),
+          ),
+        ),
+      ],
+    );
   }
-
 
   /// Tokens that can legally move with the chosen pending number
   /// (FR-032/070). The board grows and glows exactly these tokens; once
@@ -1021,6 +1058,7 @@ class _GameScreenState extends State<GameScreen>
         ...LudoRules.legalTokens(state, roll.id),
     };
   }
+
   void _save() {
     if (widget.online != null) return;
     final future = widget.onStateChanged?.call(state);
@@ -1271,18 +1309,39 @@ class _GameScreenState extends State<GameScreen>
                       return shortHeight ? 64 : 89;
                     }
 
-                    Widget fittedRow(List<PlayerColor> colors) =>
-                        SizedBox(
-                          height: rowHeightFor(colors),
-                          child: SizedBox(
-                            width: constraints.maxWidth - sidePad * 2,
-                            child: _playerRow(
-                              colors,
-                              showRollHint: shortHeight,
-                              shortHeight: shortHeight,
-                            ),
-                          ),
-                        );
+                    // Rows hug the board (owner 2026-12-09: on a wide or
+                    // short window the board is height-limited and the
+                    // rows used to stretch to the window edges, leaving
+                    // each player's text far from its corner). The pane
+                    // is the board width — the full width on phones —
+                    // but never narrower than the rows need.
+                    final topColors = [PlayerColor.red, PlayerColor.green];
+                    final controlsHeight = shortHeight ? 44.0 : 58.0;
+                    final fixedHeight =
+                        2 + 14 + 1 + 3 + 2 + 1 + 1 + 2 + 2 +
+                        rowHeightFor(topColors) +
+                        rowHeightFor([PlayerColor.blue, PlayerColor.yellow]) +
+                        controlsHeight;
+                    final boardFit = min(
+                      constraints.maxWidth - sidePad * 2,
+                      constraints.maxHeight - fixedHeight,
+                    );
+                    final paneWidth = min(
+                      constraints.maxWidth,
+                      max(boardFit + sidePad * 2, 360.0),
+                    );
+                    _paneWidth = min(paneWidth, 480.0);
+                    Widget fittedRow(List<PlayerColor> colors) => SizedBox(
+                      height: rowHeightFor(colors),
+                      child: SizedBox(
+                        width: paneWidth - sidePad * 2,
+                        child: _playerRow(
+                          colors,
+                          showRollHint: shortHeight,
+                          shortHeight: shortHeight,
+                        ),
+                      ),
+                    );
                     // The top player row is laid out as a fixed-height
                     // placeholder in the Column but PAINTED after the
                     // board (Positioned in the outer Stack). On short
@@ -1292,17 +1351,19 @@ class _GameScreenState extends State<GameScreen>
                     // Layout — and so the maximum board size — is
                     // unchanged.
                     const topRowOffset = 2.0 + 14 + 1 + 3 + 2;
-                    final topColors = [PlayerColor.red, PlayerColor.green];
-                    return Stack(
+                    return Center(
+                      child: SizedBox(
+                        width: paneWidth,
+                        child: Stack(
                       children: [
                         Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        sidePad,
-                        2,
-                        sidePad,
-                        2,
-                      ),
-                      child: Column(
+                          padding: const EdgeInsets.fromLTRB(
+                            sidePad,
+                            2,
+                            sidePad,
+                            2,
+                          ),
+                          child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               // Fixed-height header: text scale must never
@@ -1312,22 +1373,22 @@ class _GameScreenState extends State<GameScreen>
                                 child: FittedBox(
                                   fit: BoxFit.scaleDown,
                                   child: Text(
-                                widget.online != null
-                                    ? 'PRIVATE ROOM  •  ${state.mode == MatchMode.sathi ? 'SATHI 2V2' : 'INDIVIDUAL'}'
-                                    : state.mode == MatchMode.sathi
-                                    ? 'SAME PHONE  •  SATHI 2V2'
-                                    : widget.computer
-                                    ? 'VS COMPUTER  •  INDIVIDUAL'
-                                    : 'SAME PHONE  •  INDIVIDUAL',
-                                textAlign: TextAlign.center,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: gold,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1,
-                                ),
+                                    widget.online != null
+                                        ? 'PRIVATE ROOM  •  ${state.mode == MatchMode.sathi ? 'SATHI 2V2' : 'INDIVIDUAL'}'
+                                        : state.mode == MatchMode.sathi
+                                        ? 'SAME PHONE  •  SATHI 2V2'
+                                        : widget.computer
+                                        ? 'VS COMPUTER  •  INDIVIDUAL'
+                                        : 'SAME PHONE  •  INDIVIDUAL',
+                                    textAlign: TextAlign.center,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: gold,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 1,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1356,25 +1417,25 @@ class _GameScreenState extends State<GameScreen>
                                             width: boardSize,
                                             height: boardSize,
                                             child: BoardView(
-                                          key: const ValueKey('ludo-board'),
-                                          state: state,
-                                          legalTokens: legalTokens,
-                                          // FR-043: reduced motion stops
-                                          // the legal-token pop; the
-                                          // tokens still grow and glow
-                                          // statically so they stay
-                                          // findable.
-                                          reducedMotion:
-                                              _feedback.reduceMotion,
-                                          moveAnimation: _moveAnimation,
-                                          onMoveAnimationCompleted:
-                                              _onMoveAnimationCompleted,
-                                          onTokenTap: (color, token) =>
-                                              _moveToken(
-                                                color,
-                                                token,
-                                                boardVersion,
-                                              ),
+                                              key: const ValueKey('ludo-board'),
+                                              state: state,
+                                              legalTokens: legalTokens,
+                                              // FR-043: reduced motion stops
+                                              // the legal-token pop; the
+                                              // tokens still grow and glow
+                                              // statically so they stay
+                                              // findable.
+                                              reducedMotion:
+                                                  _feedback.reduceMotion,
+                                              moveAnimation: _moveAnimation,
+                                              onMoveAnimationCompleted:
+                                                  _onMoveAnimationCompleted,
+                                              onTokenTap: (color, token) =>
+                                                  _moveToken(
+                                                    color,
+                                                    token,
+                                                    boardVersion,
+                                                  ),
                                             ),
                                           );
                                         },
@@ -1397,10 +1458,7 @@ class _GameScreenState extends State<GameScreen>
                                 ),
                               ),
                               const SizedBox(height: 1),
-                              fittedRow([
-                                PlayerColor.blue,
-                                PlayerColor.yellow,
-                              ]),
+                              fittedRow([PlayerColor.blue, PlayerColor.yellow]),
                               // Controls sit BELOW the board in a FIXED-
                               // height slot that is ALWAYS present,
                               // empty or not, so the board above never
@@ -1410,18 +1468,18 @@ class _GameScreenState extends State<GameScreen>
                               // only in the player rows and die.
                               const SizedBox(height: 2),
                               SizedBox(
-                                height: shortHeight ? 44 : 58,
+                                height: controlsHeight,
                                 child: FittedBox(
                                   fit: BoxFit.scaleDown,
                                   alignment: Alignment.topCenter,
                                   child: SizedBox(
-                                    width: constraints.maxWidth - sidePad * 2,
+                                    width: paneWidth - sidePad * 2,
                                     child: _controls(),
                                   ),
                                 ),
                               ),
                             ],
-                      ),
+                          ),
                         ),
                         Positioned(
                           top: topRowOffset,
@@ -1430,6 +1488,8 @@ class _GameScreenState extends State<GameScreen>
                           child: fittedRow(topColors),
                         ),
                       ],
+                        ),
+                      ),
                     );
                   },
                 ),
@@ -1503,7 +1563,8 @@ class _GameScreenState extends State<GameScreen>
         : (shortHeight ? 32.0 : 40.0);
     final nameSlotHeight = shortHeight ? 14.0 : 16.0;
     final thinkingSlotHeight = shortHeight ? 12.0 : 14.0;
-    final paneWidth = MediaQuery.sizeOf(context).width.clamp(0.0, 480.0);
+    final paneWidth =
+        _paneWidth ?? MediaQuery.sizeOf(context).width.clamp(0.0, 480.0);
     // Compact rows hold the identity, the gap and the 64dp die side by
     // side, so the identity may take at most the half-row minus the die,
     // the 8dp gap and slack. The identity floor is low (48) and the name
@@ -1521,86 +1582,105 @@ class _GameScreenState extends State<GameScreen>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox(height:avatarSize, child:Stack(alignment:Alignment.center, clipBehavior:Clip.none, children:[AnimatedBuilder(
-            animation: _turnPulse,
-            builder: (_, child) => Transform.scale(
-              scale: active
-                  ? 1 + .09 * sin(_turnPulse.value * pi)
-                  : 1,
-              child: child,
-            ),
-            child: Container(
-            width: avatarSize,
+          SizedBox(
             height: avatarSize,
-            alignment: Alignment.center,
-            padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  playerColors[player.color]!,
-                  Color.lerp(playerColors[player.color], navy, .18)!,
-                ],
-              ),
-              border: Border.all(
-                color: active ? const Color(0xFFFFE7A4) : gold,
-                width: 2,
-              ),
-              boxShadow: [
-                const BoxShadow(
-                  color: Colors.black26,
-                  offset: Offset(0, 3),
-                  blurRadius: 5,
-                ),
-                // The player whose turn it is carries a gold glow, so the
-                // turn is visible without relying on colour alone (FR-034).
-                if (active)
-                  BoxShadow(
-                    color: gold.withValues(alpha: .55),
-                    blurRadius: 10,
-                    spreadRadius: 1,
+            child: Stack(
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              children: [
+                AnimatedBuilder(
+                  animation: _turnPulse,
+                  builder: (_, child) => Transform.scale(
+                    scale: active ? 1 + .09 * sin(_turnPulse.value * pi) : 1,
+                    child: child,
                   ),
-                // While the AI is thinking, its avatar pulses with a
-                // stronger gold ring, so the wait reads as "AI is thinking"
-                // instead of the game being stuck.
-                if (_aiThinking && active && player.seatType == SeatType.ai)
-                  BoxShadow(
-                    color: gold.withValues(alpha: .85),
-                    blurRadius: 16,
-                    spreadRadius: 3,
+                  child: Container(
+                    width: avatarSize,
+                    height: avatarSize,
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          playerColors[player.color]!,
+                          Color.lerp(playerColors[player.color], navy, .18)!,
+                        ],
+                      ),
+                      border: Border.all(
+                        color: active ? const Color(0xFFFFE7A4) : gold,
+                        width: 2,
+                      ),
+                      boxShadow: [
+                        const BoxShadow(
+                          color: Colors.black26,
+                          offset: Offset(0, 3),
+                          blurRadius: 5,
+                        ),
+                        // The player whose turn it is carries a gold glow, so the
+                        // turn is visible without relying on colour alone (FR-034).
+                        if (active)
+                          BoxShadow(
+                            color: gold.withValues(alpha: .55),
+                            blurRadius: 10,
+                            spreadRadius: 1,
+                          ),
+                        // While the AI is thinking, its avatar pulses with a
+                        // stronger gold ring, so the wait reads as "AI is thinking"
+                        // instead of the game being stuck.
+                        if (_aiThinking &&
+                            active &&
+                            player.seatType == SeatType.ai)
+                          BoxShadow(
+                            color: gold.withValues(alpha: .85),
+                            blurRadius: 16,
+                            spreadRadius: 3,
+                          ),
+                      ],
+                    ),
+                    child: member?.avatarUrl != null
+                        ? ClipOval(
+                            child: Image.network(
+                              member!.avatarUrl!,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => Text(
+                                avatarInitials(displayName),
+                                style: const TextStyle(color: navy),
+                              ),
+                            ),
+                          )
+                        : FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              avatarInitials(displayName),
+                              style: const TextStyle(
+                                fontSize: 21,
+                                fontWeight: FontWeight.w800,
+                                color: navy,
+                              ),
+                            ),
+                          ),
+                  ),
+                ),
+                if (widget.online != null && !isLocal)
+                  Positioned(
+                    left: identityWidth / 2 + 25,
+                    top: 15,
+                    child: Tooltip(
+                      message: member?.micOn == true ? 'Mic On' : 'Mic Off',
+                      child: Icon(
+                        member?.micOn == true ? Icons.mic : Icons.mic_off,
+                        key: ValueKey('mic-status-${player.color.name}'),
+                        size: 16,
+                        color: member?.micOn == true ? gold : ivory,
+                      ),
+                    ),
                   ),
               ],
             ),
-            child: member?.avatarUrl != null
-                ? ClipOval(
-                    child: Image.network(
-                      member!.avatarUrl!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Text(
-                        avatarInitials(displayName),
-                        style: const TextStyle(color: navy),
-                      ),
-                    ),
-                  )
-                : FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      avatarInitials(displayName),
-                      style: const TextStyle(
-                        fontSize: 21,
-                        fontWeight: FontWeight.w800,
-                        color: navy,
-                      ),
-                    ),
-                  ),
-          )), if (widget.online != null && !isLocal) Positioned(
-            left: identityWidth / 2 + 25, top:15,
-            child:Tooltip(message:member?.micOn == true ? 'Mic On' : 'Mic Off',
-              child:Icon(member?.micOn == true ? Icons.mic : Icons.mic_off,
-                key:ValueKey('mic-status-${player.color.name}'), size:16,
-                color:member?.micOn == true ? gold : ivory)))])),
+          ),
           const SizedBox(height: 4),
           // Fixed-height name slot: long names shrink inside the slot
           // (FittedBox) instead of growing the row.
@@ -1655,7 +1735,8 @@ class _GameScreenState extends State<GameScreen>
     // (identity floor 48 + ellipsised name), so it no longer overflows
     // at 2.0 text scale or 320dp width.
     final dieAction = _dieAction(player, actionVersion);
-    final dieFace = _dieFace ?? (_heldNext != null ? _heldRollValue : state.lastRoll);
+    final dieFace =
+        _dieFace ?? (_heldNext != null ? _heldRollValue : state.lastRoll);
     final dieButton = SizedBox(
       width: dieSizeDp,
       height: dieSizeDp,
@@ -1692,10 +1773,7 @@ class _GameScreenState extends State<GameScreen>
         // paints full-strength navy pips.
         child: CustomPaint(
           size: const Size(56, 56),
-          painter: _DiePips(
-            dieDisplayFace(dieFace),
-            muted: dieIsIdle(dieFace),
-          ),
+          painter: _DiePips(dieDisplayFace(dieFace), muted: dieIsIdle(dieFace)),
         ),
       ),
     );
@@ -1709,10 +1787,7 @@ class _GameScreenState extends State<GameScreen>
           animation: _settle,
           builder: (_, child) {
             final s = _settle.value;
-            return Transform.scale(
-              scale: 1 + .15 * sin(s * pi),
-              child: child,
-            );
+            return Transform.scale(scale: 1 + .15 * sin(s * pi), child: child);
           },
           child: AnimatedBuilder(
             animation: _tumble,
@@ -1759,9 +1834,7 @@ class _GameScreenState extends State<GameScreen>
                   ),
                   if (active)
                     BoxShadow(
-                      color: gold.withValues(
-                        alpha: _rolling ? .85 : .5,
-                      ),
+                      color: gold.withValues(alpha: _rolling ? .85 : .5),
                       blurRadius: _rolling ? 18 : 12,
                       spreadRadius: 1,
                     ),
@@ -1888,20 +1961,22 @@ class _GameScreenState extends State<GameScreen>
                 ? CrossAxisAlignment.start
                 : CrossAxisAlignment.end,
             children: [
-          if (showRollHint && active && state.canRoll)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                state.phase == TurnPhase.bonuses ? 'Bonus rolls' : 'Roll first',
-                key: const ValueKey('profile-roll-hint'),
-                style: const TextStyle(
-                  color: gold,
-                  fontSize: 12,
-                  height: 1.4,
-                  fontWeight: FontWeight.w700,
+              if (showRollHint && active && state.canRoll)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    state.phase == TurnPhase.bonuses
+                        ? 'Bonus rolls'
+                        : 'Roll first',
+                    key: const ValueKey('profile-roll-hint'),
+                    style: const TextStyle(
+                      color: gold,
+                      fontSize: 12,
+                      height: 1.4,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
-              ),
-            ),
               Text(
                 rank >= 0
                     ? '${_place(rank + 1)} place • Finished'
@@ -2023,9 +2098,7 @@ class _GameScreenState extends State<GameScreen>
           avatarAndDie,
           if (dieLabel != null)
             Align(
-              alignment: bottom
-                  ? Alignment.centerLeft
-                  : Alignment.centerRight,
+              alignment: bottom ? Alignment.centerLeft : Alignment.centerRight,
               child: dieLabel,
             ),
           statusContent,
@@ -2043,20 +2116,14 @@ class _GameScreenState extends State<GameScreen>
               Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  avatarAndDie,
-                  ?dieLabel,
-                ],
+                children: [avatarAndDie, ?dieLabel],
               ),
             ]
           : [
               Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  avatarAndDie,
-                  ?dieLabel,
-                ],
+                children: [avatarAndDie, ?dieLabel],
               ),
               const SizedBox(width: 8),
               status,
@@ -2143,6 +2210,22 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
+  /// The no-move notice outlives the turn that caused it (the next player
+  /// is already active), so name the player whose numbers were discarded.
+  /// Without the name, a stale "No legal movement" under the next
+  /// player's die read as if *their* roll had been thrown away.
+  String _noMoveText() {
+    final event = state.events
+        .where((e) => e.type == 'ROLLS_DISCARDED')
+        .lastOrNull;
+    if (event == null) return 'No legal move — unusable numbers discarded.';
+    final name = state.players
+        .firstWhere((p) => p.color == event.player, orElse: () => state.active)
+        .name;
+    return '$name had no legal move — '
+        '${event.detail.replaceAll(',', ', ')} discarded.';
+  }
+
   Widget _controls() {
     // NO Pass-to card (owner requirement): on turn change nothing
     // appears or disappears below the board. The next player is shown
@@ -2162,10 +2245,10 @@ class _GameScreenState extends State<GameScreen>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (noMove)
-          const Text(
-            'No legal movement remains. Unusable numbers discarded.',
-            key: ValueKey('no-move-inline'),
-            style: TextStyle(
+          Text(
+            _noMoveText(),
+            key: const ValueKey('no-move-inline'),
+            style: const TextStyle(
               color: ivory,
               fontSize: 13,
               fontWeight: FontWeight.w700,
@@ -2238,9 +2321,7 @@ class _GameScreenState extends State<GameScreen>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        captured
-                            ? Icons.flash_on_rounded
-                            : Icons.flag_rounded,
+                        captured ? Icons.flash_on_rounded : Icons.flag_rounded,
                         color: navy,
                         size: 16,
                       ),
@@ -2389,14 +2470,10 @@ class _GameScreenState extends State<GameScreen>
             ),
           ),
         const SizedBox(height: 8),
-        Center(
-          child: Container(height: 3, width: 44, color: gold),
-        ),
+        Center(child: Container(height: 3, width: 44, color: gold)),
         const SizedBox(height: 28),
         if (state.isDraw)
-          const LudogameInfoBanner(
-            'DRAW — No remaining player can ever move.',
-          ),
+          const LudogameInfoBanner('DRAW — No remaining player can ever move.'),
         if (state.mode == MatchMode.sathi && !state.isDraw)
           for (final team in [state.winningTeam, 1 - state.winningTeam])
             Padding(
@@ -2474,9 +2551,7 @@ class _GameScreenState extends State<GameScreen>
                     ),
                   ),
                   child: Text(
-                    player.name.isEmpty
-                        ? '?'
-                        : player.name[0].toUpperCase(),
+                    player.name.isEmpty ? '?' : player.name[0].toUpperCase(),
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 20,
