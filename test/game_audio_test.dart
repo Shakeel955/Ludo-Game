@@ -138,7 +138,7 @@ void main() {
     expect(audio.played, isEmpty);
     f.startMusic();
     expect(audio.music, isFalse);
-    f.updateSettings(const AppSettings());
+    f.updateSettings(const AppSettings(music: true));
     f.startMusic();
     expect(audio.music, isTrue);
     f.stopMusic();

@@ -37,10 +37,13 @@ void main() {
     expect(TokenMoveAnimation.describe(before: before, after: after), isNull);
   });
 
-  test('describe returns null when the version jumps by more than one', () {
+  test('describe animates a single mover even across skipped versions', () {
+    // Online polls can skip versions; one moved goti still hops.
     final before = twoPlayer();
     final after = twoPlayer(red: [0, -1, -1, -1], version: 2);
-    expect(TokenMoveAnimation.describe(before: before, after: after), isNull);
+    expect(TokenMoveAnimation.describe(before: before, after: after), isNotNull);
+    // An older or equal version never animates.
+    expect(TokenMoveAnimation.describe(before: after, after: before), isNull);
   });
 
   test('yard exit hops from the yard slot to the start cell in one step', () {
@@ -341,9 +344,8 @@ void main() {
     );
     await tap(tester, find.byKey(const ValueKey('roll-die')));
     await tap(tester, find.byKey(const ValueKey('roll-die')));
-    // Pending [6, 1]: the player picks the six first (no auto-spend),
-    // then taps the goti to bring it out.
-    await tap(tester, find.byKey(const ValueKey('number-0')));
+    // Pending [6, 1]: the player taps the goti to bring it out on the 6
+    // (before the forced move would play itself).
     await tap(tester, find.byKey(const ValueKey('board-token-R1')));
     // The token is already out (progress 0) without waiting for the hop.
     final state = tester

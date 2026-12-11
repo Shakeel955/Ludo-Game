@@ -102,6 +102,7 @@ class _MainAppState extends State<MainApp> {
     }
     return _matchmakingGateway!;
   }
+
   final Random random = Random.secure();
   late final store = widget.snapshotStore ?? LocalMatchStore();
   late final pendingRooms = widget.pendingRooms ?? PendingRoomStore();
@@ -138,10 +139,7 @@ class _MainAppState extends State<MainApp> {
     unawaited(_loadPendingRoom());
     final deepLinks = widget.deepLinks;
     if (deepLinks != null) {
-      deepLinkSub = deepLinks.links.listen(
-        _handleDeepLink,
-        onError: (_) {},
-      );
+      deepLinkSub = deepLinks.links.listen(_handleDeepLink, onError: (_) {});
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         final initial = await deepLinks.initialLink();
         if (initial != null) _handleDeepLink(initial);
@@ -478,8 +476,7 @@ class _MainAppState extends State<MainApp> {
                 _partyFriendId = friendId;
                 _partyFriendName = friendName;
               }),
-              onStartOnlineMatch: (roomId) =>
-                  _openOnlineMatch(context, roomId),
+              onStartOnlineMatch: (roomId) => _openOnlineMatch(context, roomId),
               onStartMatch: (roster, mode) {
                 Navigator.push(
                   context,
@@ -492,14 +489,14 @@ class _MainAppState extends State<MainApp> {
                       onStateChanged: _save,
                       onLeave: _clear,
                       resultAds: widget.resultAds,
-                      computer:
-                          roster.any((p) => p.seatType == SeatType.ai),
+                      computer: roster.any((p) => p.seatType == SeatType.ai),
                     ),
                   ),
                 );
               },
             ),
-      '/profile': (context) => widget.accounts.userId != null && profiles != null
+      '/profile': (context) =>
+          widget.accounts.userId != null && profiles != null
           ? ProfileScreen(
               profiles: profiles!,
               accounts: widget.accounts,
@@ -724,7 +721,11 @@ class LuxuryBackdrop extends CustomPainter {
       ..strokeWidth = 1;
     const step = 36.0;
     for (var x = -size.height; x < size.width; x += step) {
-      canvas.drawLine(Offset(x, 0), Offset(x + size.height, size.height), lattice);
+      canvas.drawLine(
+        Offset(x, 0),
+        Offset(x + size.height, size.height),
+        lattice,
+      );
       canvas.drawLine(
         Offset(x + size.height, 0),
         Offset(x, size.height),
@@ -738,46 +739,51 @@ class LuxuryBackdrop extends CustomPainter {
 }
 
 /// Metallic gold call-to-action style (primary actions only).
-ButtonStyle luxuryGoldButtonStyle() => FilledButton.styleFrom(
-  foregroundColor: navy,
-  backgroundColor: const Color(0xFFD9A93E),
-  minimumSize: const Size(48, 56),
-  elevation: 0,
-  textStyle: const TextStyle(
-    fontFamily: 'Roboto',
-    fontSize: 18,
-    fontWeight: FontWeight.w800,
-    letterSpacing: .4,
-  ),
-  shape: RoundedRectangleBorder(
-    borderRadius: BorderRadius.circular(18),
-    side: const BorderSide(color: Color(0xFF9A6B14), width: 1.5),
-  ),
-).copyWith(
-  backgroundBuilder: (context, states, child) => DecoratedBox(
-    decoration: BoxDecoration(
-      gradient: LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: states.contains(WidgetState.disabled)
-            ? const [Color(0xFFE5DCC6), Color(0xFFD3C8AE)]
-            : states.contains(WidgetState.pressed)
-            ? const [Color(0xFFD9A93E), Color(0xFFB98322)]
-            : const [Color(0xFFF8E7A8), Color(0xFFE2B552), Color(0xFFC08A26)],
+ButtonStyle luxuryGoldButtonStyle() =>
+    FilledButton.styleFrom(
+      foregroundColor: navy,
+      backgroundColor: const Color(0xFFD9A93E),
+      minimumSize: const Size(48, 56),
+      elevation: 0,
+      textStyle: const TextStyle(
+        fontFamily: 'Roboto',
+        fontSize: 18,
+        fontWeight: FontWeight.w800,
+        letterSpacing: .4,
       ),
-      boxShadow: states.contains(WidgetState.disabled)
-          ? null
-          : const [
-              BoxShadow(
-                color: Color(0x55B98322),
-                blurRadius: 16,
-                offset: Offset(0, 6),
-              ),
-            ],
-    ),
-    child: child,
-  ),
-);
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: const BorderSide(color: Color(0xFF9A6B14), width: 1.5),
+      ),
+    ).copyWith(
+      backgroundBuilder: (context, states, child) => DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: states.contains(WidgetState.disabled)
+                ? const [Color(0xFFE5DCC6), Color(0xFFD3C8AE)]
+                : states.contains(WidgetState.pressed)
+                ? const [Color(0xFFD9A93E), Color(0xFFB98322)]
+                : const [
+                    Color(0xFFF8E7A8),
+                    Color(0xFFE2B552),
+                    Color(0xFFC08A26),
+                  ],
+          ),
+          boxShadow: states.contains(WidgetState.disabled)
+              ? null
+              : const [
+                  BoxShadow(
+                    color: Color(0x55B98322),
+                    blurRadius: 16,
+                    offset: Offset(0, 6),
+                  ),
+                ],
+        ),
+        child: child,
+      ),
+    );
 
 /// Shared premium UI helpers (Prototype #2, UI-00..22): one card style,
 /// one section-title style and one banner style for every screen, so the
@@ -936,15 +942,11 @@ class _HeaderEdge extends CustomPainter {
 }
 
 class _SectionMark extends StatelessWidget {
-  const _SectionMark({
-    this.icon = Icons.casino_rounded,
-    this.verticalSpace = 18,
-  });
+  const _SectionMark({this.icon = Icons.casino_rounded});
   final IconData icon;
-  final double verticalSpace;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.symmetric(vertical: verticalSpace),
+    padding: const EdgeInsets.symmetric(vertical: 18),
     child: Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -1031,136 +1033,439 @@ class _SplashOverlayState extends State<_SplashOverlay> {
   }
 }
 
-class _Welcome extends StatelessWidget {
+/// The first page a player sees (owner 2026-12-11: "latest, luxury and
+/// unique"). Midnight-navy stage with a soft spotlight and gold dust, a
+/// gold-foil RollDice mark, the board floating as a tilted showpiece and
+/// gold/glass actions. Everything enters once (fade + rise) and then
+/// stays still, so the page never keeps the device busy.
+class _Welcome extends StatefulWidget {
   const _Welcome();
   @override
-  Widget build(BuildContext context) => PageShell(
-    title: 'RollDice',
-    brand: true,
-    dark: false,
-    child: LayoutBuilder(
-      builder: (context, constraints) {
-        final compact = constraints.maxHeight < 600;
-        final preferredSize = (constraints.maxWidth * .70).clamp(210.0, 296.0);
-        // Reserve vertical space for the primary action on short phones.
-        final illustrationSize = compact
-            ? (constraints.maxHeight - 290).clamp(140.0, preferredSize)
-            : preferredSize;
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(24, compact ? 12 : 18, 24, 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Every move brings us closer.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: navy,
-                  fontSize: 24,
-                  height: 1.2,
-                  fontWeight: FontWeight.w800,
-                  fontStyle: FontStyle.italic,
-                ),
-              ),
-              _SectionMark(
-                icon: Icons.people_alt_rounded,
-                verticalSpace: compact ? 10 : 18,
-              ),
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  0,
-                  compact ? 6 : 10,
-                  0,
-                  compact ? 18 : 32,
-                ),
-                child: Center(
-                  child: Transform(
-                    alignment: Alignment.center,
-                    transform: Matrix4.identity()
-                      ..setEntry(3, 2, .0008)
-                      ..rotateX(.38)
-                      ..rotateZ(-.08),
-                    child: Container(
-                      width: illustrationSize,
-                      height: illustrationSize,
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: gold, width: 3),
-                        boxShadow: [
-                          // Gold halo, then a deep drop shadow: the board
-                          // floats like a showpiece.
-                          BoxShadow(
-                            color: gold.withValues(alpha: .45),
-                            blurRadius: 36,
-                            spreadRadius: 2,
+  State<_Welcome> createState() => _WelcomeState();
+}
+
+class _WelcomeState extends State<_Welcome>
+    with SingleTickerProviderStateMixin {
+  late final _intro = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _intro.forward();
+  }
+
+  @override
+  void dispose() {
+    _intro.dispose();
+    super.dispose();
+  }
+
+  /// Fade + rise for one element, starting at [start] (0..1) of the intro.
+  Widget _enter(double start, Widget child) {
+    final curve = CurvedAnimation(
+      parent: _intro,
+      curve: Interval(start, min(1, start + .55), curve: Curves.easeOutCubic),
+    );
+    return AnimatedBuilder(
+      animation: curve,
+      builder: (_, child) => Opacity(
+        opacity: curve.value,
+        child: Transform.translate(
+          offset: Offset(0, 18 * (1 - curve.value)),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: const Color(0xFF050F20),
+    child: Center(
+      child: SizedBox(
+        width: 480,
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: CustomPaint(
+            painter: const _WelcomeBackdrop(),
+            child: SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final compact = constraints.maxHeight < 720;
+                  final boardSize = (min(
+                    constraints.maxWidth * .66,
+                    constraints.maxHeight * (compact ? .27 : .36),
+                  )).clamp(150.0, 290.0);
+                  return SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(26, compact ? 8 : 18, 26, 16),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: max(0, constraints.maxHeight - 34),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _enter(0, _brand(compact)),
+                              SizedBox(height: compact ? 14 : 26),
+                              _enter(.15, _board(boardSize)),
+                              // Very short phones keep the actions in view
+                              // instead of the feature badges.
+                              if (constraints.maxHeight >= 680) ...[
+                                SizedBox(height: compact ? 18 : 30),
+                                _enter(.3, _features()),
+                              ],
+                            ],
                           ),
-                          const BoxShadow(
-                            color: Color(0x4410233F),
-                            blurRadius: 28,
-                            offset: Offset(0, 16),
-                          ),
+                          SizedBox(height: compact ? 16 : 26),
+                          _enter(.42, _actions(context)),
                         ],
                       ),
-                      child: CustomPaint(
-                        painter: BoardArtPainter(
-                          state: LudoRules.start(startingSeat: 0),
-                          hero: true,
-                        ),
-                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
-              FilledButton.icon(
-                style: luxuryGoldButtonStyle(),
-                onPressed: () => Navigator.pushNamed(context, '/modes'),
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('Play as Guest'),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.pushNamed(context, '/account'),
-                icon: const Icon(Icons.person_outline),
-                style: OutlinedButton.styleFrom(
-                  disabledForegroundColor: Color(0xFF8A929D),
-                  side: const BorderSide(color: Color(0xFFB6BDC7)),
-                ),
-                label: const Text('Sign In'),
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextButton.icon(
-                      onPressed: () => showRules(context),
-                      style: TextButton.styleFrom(
-                        foregroundColor: navy,
-                        minimumSize: const Size(48, 48),
-                      ),
-                      icon: const Icon(Icons.menu_book_outlined),
-                      label: const Text('How to Play'),
-                    ),
-                  ),
-                  Expanded(
-                    child: TextButton.icon(
-                      onPressed: () =>
-                          Navigator.pushNamed(context, '/settings'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: navy,
-                        minimumSize: const Size(48, 48),
-                      ),
-                      icon: const Icon(Icons.settings_outlined),
-                      label: const Text('Settings'),
-                    ),
-                  ),
-                ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _brand(bool compact) => Column(
+    children: [
+      Container(
+        width: compact ? 54 : 64,
+        height: compact ? 54 : 64,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: const RadialGradient(
+            colors: [Color(0xFF24477D), Color(0xFF0C1E3C)],
+          ),
+          border: Border.all(color: gold, width: 1.6),
+          boxShadow: [
+            BoxShadow(
+              color: gold.withValues(alpha: .35),
+              blurRadius: 22,
+              spreadRadius: 1,
+            ),
+          ],
+        ),
+        child: ShaderMask(
+          shaderCallback: _goldFoil,
+          child: Icon(
+            Icons.casino_rounded,
+            color: Colors.white,
+            size: compact ? 30 : 36,
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      ShaderMask(
+        shaderCallback: _goldFoil,
+        child: Text(
+          'RollDice',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: compact ? 38 : 46,
+            height: 1,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.2,
+            shadows: const [
+              Shadow(
+                color: Color(0x66000000),
+                offset: Offset(0, 3),
+                blurRadius: 6,
               ),
             ],
           ),
-        );
-      },
+        ),
+      ),
+      const SizedBox(height: 8),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(width: 26, height: 1.4, color: gold.withValues(alpha: .7)),
+          const Flexible(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 10),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'THE ROYAL LUDO TABLE',
+                  maxLines: 1,
+                  style: TextStyle(
+                    color: gold,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 2.6,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Container(width: 26, height: 1.4, color: gold.withValues(alpha: .7)),
+        ],
+      ),
+      const SizedBox(height: 10),
+      Text(
+        'Every move brings us closer.',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: ivory.withValues(alpha: .78),
+          fontSize: 15,
+          fontStyle: FontStyle.italic,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+    ],
+  );
+
+  Widget _board(double size) => Center(
+    child: SizedBox(
+      width: size * 1.2,
+      height: size * 1.02,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          // Spotlight pool under the board.
+          Positioned(
+            bottom: 0,
+            child: Container(
+              width: size * 1.05,
+              height: size * .22,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.all(
+                  Radius.elliptical(size, size * .2),
+                ),
+                gradient: RadialGradient(
+                  colors: [
+                    Colors.black.withValues(alpha: .55),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Transform(
+            alignment: Alignment.center,
+            transform: Matrix4.identity()
+              ..setEntry(3, 2, .0009)
+              ..rotateX(.5)
+              ..rotateZ(-.12),
+            child: Container(
+              width: size,
+              height: size,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFF2D383), width: 4),
+                boxShadow: [
+                  BoxShadow(
+                    color: gold.withValues(alpha: .5),
+                    blurRadius: 40,
+                    spreadRadius: 1,
+                  ),
+                  const BoxShadow(
+                    color: Color(0xAA000000),
+                    blurRadius: 30,
+                    offset: Offset(0, 22),
+                  ),
+                ],
+              ),
+              child: CustomPaint(
+                painter: BoardArtPainter(
+                  state: LudoRules.start(startingSeat: 0),
+                  hero: true,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     ),
   );
+
+  Widget _features() => const Wrap(
+    alignment: WrapAlignment.center,
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      _WelcomeBadge(icon: Icons.public_rounded, label: 'Online rooms'),
+      _WelcomeBadge(icon: Icons.mic_rounded, label: 'Voice chat'),
+      _WelcomeBadge(icon: Icons.smart_toy_outlined, label: 'Vs computer'),
+      _WelcomeBadge(icon: Icons.groups_rounded, label: 'Team play'),
+    ],
+  );
+
+  Widget _actions(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      FilledButton.icon(
+        style: luxuryGoldButtonStyle(),
+        onPressed: () => Navigator.pushNamed(context, '/modes'),
+        icon: const Icon(Icons.play_arrow_rounded, size: 28),
+        label: const Text('Play as Guest'),
+      ),
+      const SizedBox(height: 12),
+      OutlinedButton.icon(
+        onPressed: () => Navigator.pushNamed(context, '/account'),
+        icon: const Icon(Icons.person_outline),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: ivory,
+          backgroundColor: Colors.white.withValues(alpha: .06),
+          minimumSize: const Size(48, 54),
+          side: BorderSide(color: gold.withValues(alpha: .75), width: 1.4),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          textStyle: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            letterSpacing: .3,
+          ),
+        ),
+        label: const Text('Sign In'),
+      ),
+      const SizedBox(height: 6),
+      Row(
+        children: [
+          Expanded(
+            child: TextButton.icon(
+              onPressed: () => showRules(context),
+              style: TextButton.styleFrom(
+                foregroundColor: ivory.withValues(alpha: .85),
+                minimumSize: const Size(48, 48),
+              ),
+              icon: const Icon(Icons.menu_book_outlined, color: gold),
+              label: const Text('How to Play'),
+            ),
+          ),
+          Container(width: 1, height: 20, color: gold.withValues(alpha: .35)),
+          Expanded(
+            child: TextButton.icon(
+              onPressed: () => Navigator.pushNamed(context, '/settings'),
+              style: TextButton.styleFrom(
+                foregroundColor: ivory.withValues(alpha: .85),
+                minimumSize: const Size(48, 48),
+              ),
+              icon: const Icon(Icons.settings_outlined, color: gold),
+              label: const Text('Settings'),
+            ),
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// Gold-foil gradient for the RollDice mark and its icon.
+Shader _goldFoil(Rect bounds) => const LinearGradient(
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+  colors: [
+    Color(0xFFFFF3C4),
+    Color(0xFFF0C95E),
+    Color(0xFFB98322),
+    Color(0xFFF7DD8E),
+  ],
+  stops: [0, .4, .7, 1],
+).createShader(bounds);
+
+class _WelcomeBadge extends StatelessWidget {
+  const _WelcomeBadge({required this.icon, required this.label});
+  final IconData icon;
+  final String label;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: .06),
+      borderRadius: BorderRadius.circular(999),
+      border: Border.all(color: gold.withValues(alpha: .38)),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 15, color: gold),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: TextStyle(
+            color: ivory.withValues(alpha: .9),
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Midnight stage: a navy gradient, a soft spotlight behind the board,
+/// two faint gold light rays and a seeded scatter of gold dust.
+class _WelcomeBackdrop extends CustomPainter {
+  const _WelcomeBackdrop();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF0B1F40), Color(0xFF081831), Color(0xFF040C1A)],
+          stops: [0, .55, 1],
+        ).createShader(rect),
+    );
+    final spot = Offset(size.width / 2, size.height * .36);
+    canvas.drawCircle(
+      spot,
+      size.width * .8,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFF2B5596).withValues(alpha: .55),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromCircle(center: spot, radius: size.width * .8)),
+    );
+    final ray = Paint()
+      ..shader = LinearGradient(
+        colors: [gold.withValues(alpha: .10), Colors.transparent],
+      ).createShader(rect);
+    for (final x in [.18, .78]) {
+      final path = Path()
+        ..moveTo(size.width * x, 0)
+        ..lineTo(size.width * (x + .14), 0)
+        ..lineTo(size.width * (x - .1), size.height * .7)
+        ..lineTo(size.width * (x - .22), size.height * .7)
+        ..close();
+      canvas.drawPath(path, ray);
+    }
+    final random = Random(7);
+    final dust = Paint();
+    for (var i = 0; i < 46; i++) {
+      final p = Offset(
+        random.nextDouble() * size.width,
+        random.nextDouble() * size.height,
+      );
+      final r = .6 + random.nextDouble() * 1.6;
+      dust.color = gold.withValues(alpha: .15 + random.nextDouble() * .45);
+      canvas.drawCircle(p, r, dust);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WelcomeBackdrop oldDelegate) => false;
 }
 
 class _ModeHub extends StatelessWidget {
@@ -1631,9 +1936,7 @@ class _SetupState extends State<_Setup> {
             if (mode == MatchMode.sathi)
               const Padding(
                 padding: EdgeInsets.only(top: 12),
-                child: LudogameInfoBanner(
-                  'Teams: Red + Yellow • Green + Blue',
-                ),
+                child: LudogameInfoBanner('Teams: Red + Yellow • Green + Blue'),
               ),
             if (humans != 4)
               const Padding(

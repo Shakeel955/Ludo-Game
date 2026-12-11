@@ -92,20 +92,18 @@ void main() {
       expect(boardToken(tester, 'Y1').onTap, isNull);
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       expect(stateOf(tester).phase, TurnPhase.movement);
-      final one = tester.widget<OutlinedButton>(
-        find.byKey(const ValueKey('number-1')),
-      );
-      expect(one.onPressed, isNull);
-      await tap(tester, find.byKey(const ValueKey('number-0')));
-      expect(boardToken(tester, 'Y1').onTap, isNotNull);
+      expect(find.byKey(const ValueKey('number-1')), findsOneWidget);
       final target = tester.getSize(find.byKey(const ValueKey('board-token-Y1')));
       expect(target.width, greaterThanOrEqualTo(28));
       expect(target.height, greaterThanOrEqualTo(28));
-      await tap(tester, find.byKey(const ValueKey('board-token-Y1')));
-      expect(stateOf(tester).players[1].progress[0], 0);
-      // One pending number left: already selected, no chip to tap.
-      await tap(tester, find.byKey(const ValueKey('board-token-Y1')));
-      expect(stateOf(tester).players[1].progress[0], 1);
+      // All goti in the yard and only the 6 can move: a forced move, so
+      // it plays itself (owner 2026-12-11) — the goti comes out on the 6,
+      // then the 1 moves the only goti on the board.
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(stateOf(tester).players[1].progress.where((p) => p >= 0), [1]);
+      expect(stateOf(tester).pending, isEmpty);
       expect(find.textContaining('Pass to'), findsNothing);
       // No Ready button any more: one tap on the die accepts the handoff
       // and rolls for Red (a 6, so Red is still rolling for a bonus).
@@ -176,7 +174,8 @@ void main() {
       );
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       await tap(tester, find.byKey(const ValueKey('roll-die')));
-      await tap(tester, find.byKey(const ValueKey('number-0')));
+      // Tapped while the die is still settling (before the forced move
+      // would play itself): only the 6 can move a yard goti.
       final token = boardToken(tester, 'R1').onTap!;
       token();
       token();

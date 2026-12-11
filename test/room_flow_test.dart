@@ -170,11 +170,11 @@ void main() {
       expect(session.state!.pending.map((r) => r.value), [6]);
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       expect(session.state!.pending.map((r) => r.value), [6, 1]);
-      await tap(tester, find.byKey(const ValueKey('number-0')));
-      await tap(tester, find.byKey(const ValueKey('board-token-R1')));
-      expect(session.state!.players.first.progress.first, 0);
-      // One pending number left: already selected, no chip to tap.
-      await tap(tester, find.byKey(const ValueKey('board-token-R1')));
+      // Forced moves (yard goti on the 6, then the only goti on the 1)
+      // play themselves — still as server move intents.
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
       expect(session.state!.players.first.progress.first, 1);
       expect(session.state!.active.color, PlayerColor.yellow);
       expect(rooms.requests, ['roll:0', 'roll:1', 'move:2', 'move:3']);

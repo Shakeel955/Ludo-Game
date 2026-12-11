@@ -71,7 +71,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Pending-number chips are 56x52 touch targets', (tester) async {
+  testWidgets('Pending numbers show as a read-only tray', (tester) async {
     await openGame(
       tester,
       MainApp(nextInt: (_) => 0, rollDice: () => 6),
@@ -80,9 +80,11 @@ void main() {
     await tap(tester, find.byKey(const ValueKey('roll-die')));
     final chip = find.byKey(const ValueKey('number-0'));
     expect(chip, findsOneWidget);
-    final size = tester.getSize(chip);
-    expect(size.width, 56);
-    expect(size.height, 52);
+    // Display only: numbers are picked on the goti, not here.
+    expect(
+      find.ancestor(of: chip, matching: find.byType(ButtonStyleButton)),
+      findsNothing,
+    );
     expect(tester.takeException(), isNull);
   });
 

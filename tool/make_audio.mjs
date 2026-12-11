@@ -53,40 +53,87 @@ function bell(b, at, freq, vol, decay = 0.6) {
   }
 }
 
-// Dice: a rattle of decreasing, irregular wooden hits.
-{
-  const b = buf(0.55);
-  let t = 0;
-  for (let k = 0; k < 9; k++) {
-    tock(b, t, 900 + 500 * Math.abs(rnd()), 1 - k * 0.07, 0.02);
-    t += 0.035 + k * 0.009 + 0.012 * Math.abs(rnd());
+// A short plastic "click": a bright resonant ping with a noise edge.
+function click(b, at, pitch, vol) {
+  const start = Math.round(at * RATE);
+  let hp = 0, prev = 0;
+  for (let i = 0; i < 0.05 * RATE && start + i < b.length; i++) {
+    const t = i / RATE;
+    const n = rnd();
+    hp = 0.6 * (hp + n - prev);
+    prev = n;
+    b[start + i] += vol * env(t, 0.0003, 0.008) *
+      (0.6 * hp + Math.sin(2 * Math.PI * pitch * t) * 0.7 +
+        Math.sin(2 * Math.PI * pitch * 1.52 * t) * 0.3);
   }
-  tock(b, t + 0.03, 700, 1.1, 0.05);
+}
+
+// Dice: shaken in the hand (a quick dense rattle), then thrown onto the
+// board — three bounces, each a soft board knock plus a plastic click,
+// closer and quieter each time — and a final settle.
+{
+  const b = buf(0.75);
+  let t = 0;
+  for (let k = 0; k < 11; k++) {
+    click(b, t, 2600 + 1400 * Math.abs(rnd()), 0.38 + 0.2 * Math.abs(rnd()));
+    t += 0.016 + 0.012 * Math.abs(rnd());
+  }
+  t += 0.07;
+  const gaps = [0.12, 0.085, 0.06, 0.045];
+  gaps.forEach((gap, k) => {
+    const vol = 1 - k * 0.22;
+    tock(b, t, 260 + 40 * k, 0.9 * vol, 0.03);
+    click(b, t + 0.002, 3000 + 600 * Math.abs(rnd()), 0.75 * vol);
+    click(b, t + 0.018, 2200 + 800 * Math.abs(rnd()), 0.35 * vol);
+    t += gap;
+  });
+  click(b, t, 2400, 0.25);
   wav('dice.wav', b);
 }
 
-// Token step: one soft, round tap.
+// Token step: one crisp, light wooden "tuk" — played once per square.
 {
-  const b = buf(0.16);
-  tock(b, 0, 620, 1, 0.03);
+  const b = buf(0.09);
+  tock(b, 0, 980, 0.9, 0.016);
+  click(b, 0, 3200, 0.18);
   wav('move.wav', b);
 }
 
-// Capture: a falling whoosh into a low thump.
+// Capture: a hard "smack" as the goti is hit, then the beaten goti
+// racing home — a quick run of falling tick-steps over a downward zip —
+// and a soft landing pop in its yard.
 {
-  const b = buf(0.6);
+  const b = buf(0.95);
+  // Impact: two stacked bright hits plus a noise crack and a low punch.
+  tock(b, 0, 1500, 1.2, 0.018);
+  tock(b, 0.004, 820, 1.0, 0.03);
   let lp = 0;
-  for (let i = 0; i < 0.3 * RATE; i++) {
+  for (let i = 0; i < 0.06 * RATE; i++) {
     const t = i / RATE;
-    lp += (0.08 + 0.4 * (1 - t / 0.3)) * (rnd() - lp);
-    b[i] += 0.6 * Math.sin(Math.PI * t / 0.3) * lp;
+    lp += 0.7 * (rnd() - lp);
+    b[i] += 0.9 * env(t, 0.0005, 0.012) * lp;
   }
-  const start = Math.round(0.26 * RATE);
-  for (let i = 0; start + i < b.length; i++) {
+  for (let i = 0; i < 0.18 * RATE; i++) {
     const t = i / RATE;
-    const f = 140 * Math.exp(-t * 9) + 55;
-    b[start + i] += 1.1 * env(t, 0.002, 0.09) * Math.sin(2 * Math.PI * f * t);
+    const f = 180 * Math.exp(-t * 18) + 60;
+    b[i] += 1.0 * env(t, 0.001, 0.06) * Math.sin(2 * Math.PI * f * t);
   }
+  // Run home: a falling pitched zip with fast tick-steps riding on it.
+  const runAt = 0.12, runLen = 0.5;
+  let phase = 0;
+  for (let i = 0; i < runLen * RATE; i++) {
+    const t = i / RATE, u = t / runLen;
+    const f = 1700 * Math.pow(0.18, u);
+    phase += 2 * Math.PI * f / RATE;
+    const e = Math.sin(Math.PI * Math.min(1, u * 1.05)) * (1 - 0.4 * u);
+    b[Math.round(runAt * RATE) + i] += 0.28 * e * Math.sin(phase);
+  }
+  for (let k = 0; k < 9; k++) {
+    const u = k / 9;
+    tock(b, runAt + u * runLen * 0.92, 1300 * Math.pow(0.4, u), 0.45 - u * 0.25, 0.015);
+  }
+  // Landing pop in the yard.
+  tock(b, runAt + runLen + 0.02, 420, 0.8, 0.05);
   wav('capture.wav', b);
 }
 

@@ -88,8 +88,8 @@ class _AuditCommunication implements MatchCommunication {
   Stream<void> watchBlocks() => const Stream.empty();
 }
 
-Future<void> _pumpOnlineBoard(WidgetTester tester) async {
-  final rooms = RoomFixture();
+Future<void> _pumpOnlineBoard(WidgetTester tester, {String user = 'red-user'}) async {
+  final rooms = RoomFixture(userId: user);
   final session = RoomSession(rooms, rooms.snapshot());
   final social = SocialSession(
     _AuditCommunication(),
@@ -303,7 +303,7 @@ void main() {
   });
 
   // ---------------------------------------------------------------- AT-68
-  testWidgets('AT-68 widget: selected 6 highlights yard tokens, 2 does not',
+  testWidgets('AT-68 widget: the 6 highlights yard tokens, the 2 does not',
       (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 800);
@@ -327,9 +327,8 @@ void main() {
     await tap(tester, find.byKey(const ValueKey('roll-die')));
     expect(stateOf(tester).pending.map((r) => r.value), [6, 2]);
 
-    // Pick the 6: every Red token glows, including the three yard tokens;
-    // no opponent token ever glows.
-    await tap(tester, find.byKey(const ValueKey('number-0')));
+    // With 6 and 2 waiting, every Red token glows (the 6 can bring the
+    // yard tokens out); no opponent token ever glows.
     for (final id in ['R1', 'R2', 'R3', 'R4']) {
       expect(find.byKey(ValueKey('legal-ring-$id')), findsOneWidget);
       expect(boardToken(tester, id).onTap, isNotNull);
@@ -338,18 +337,18 @@ void main() {
       expect(find.byKey(ValueKey('legal-ring-$id')), findsNothing);
       expect(boardToken(tester, id).onTap, isNull);
     }
-
-    // Pick the 2 instead: only the track token stays highlighted; the
-    // yard-entry highlight is gone.
-    await tap(tester, find.byKey(const ValueKey('number-1')));
-    expect(find.byKey(const ValueKey('legal-ring-R1')), findsOneWidget);
-    for (final id in ['R2', 'R3', 'R4']) {
+    // A yard goti can only use the 6: one tap brings it out.
+    await tap(tester, find.byKey(const ValueKey('board-token-R2')));
+    expect(stateOf(tester).players[0].progress, [10, 0, -1, -1]);
+    expect(stateOf(tester).pending.map((r) => r.value), [2]);
+    // Only the 2 is left: the yard-entry highlight is gone.
+    for (final id in ['R3', 'R4']) {
       expect(find.byKey(ValueKey('legal-ring-$id')), findsNothing);
       expect(boardToken(tester, id).onTap, isNull);
     }
     // And the 2 really moves the track token by two.
     await tap(tester, find.byKey(const ValueKey('board-token-R1')));
-    expect(stateOf(tester).players[0].progress, [12, -1, -1, -1]);
+    expect(stateOf(tester).players[0].progress, [12, 0, -1, -1]);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -710,6 +709,11 @@ void main() {
     // badge beside their portrait — it is not a button.
     final badge = find.byKey(const ValueKey('mic-status-yellow'));
     expect(badge, findsOneWidget);
+    // The badge sits on the avatar, inside the screen, even for a seat
+    // at the right edge (it used to be drawn past the edge).
+    final badgeRect = tester.getRect(badge);
+    expect(badgeRect.right, lessThanOrEqualTo(390));
+    expect(badgeRect.left, greaterThanOrEqualTo(0));
     expect(
       find.ancestor(of: badge, matching: find.byType(IconButton)),
       findsNothing,
@@ -756,6 +760,22 @@ void main() {
       isNotNull,
     );
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Online: Your turn shows only on the phone whose turn it is', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    // Red (Shakeel) is to roll. On Red's phone it is 'Your turn' ...
+    await _pumpOnlineBoard(tester);
+    expect(find.textContaining('Your turn'), findsOneWidget);
+    expect(find.textContaining('Playing'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    // ... and on Yellow's phone Red is just 'Playing'.
+    await _pumpOnlineBoard(tester, user: 'yellow-user');
+    expect(find.textContaining('Your turn'), findsNothing);
+    expect(find.textContaining('Playing'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 }

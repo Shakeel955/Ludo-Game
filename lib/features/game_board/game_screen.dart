@@ -121,6 +121,9 @@ class GameScreen extends StatefulWidget {
   /// the final face is shown at once and held this long.
   static const reducedPassHoldDefault = Duration(milliseconds: 600);
 
+  /// Pause before a forced move (one goti, one number) plays itself.
+  static const autoMoveDelay = Duration(milliseconds: 450);
+
   const GameScreen({
     super.key,
     required this.initial,
@@ -302,6 +305,12 @@ class _GameScreenState extends State<GameScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.online?.addListener(_serverChanged);
+    // The turn-timer ring counts down once a second for every player.
+    if (widget.online != null) {
+      _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted && state.phase != TurnPhase.finished) setState(() {});
+      });
+    }
     if (widget.online != null) {
       final gateway = widget.online!.gateway;
       _social =
@@ -347,7 +356,10 @@ class _GameScreenState extends State<GameScreen>
 
   @override
   void dispose() {
+    _clockTimer?.cancel();
     _feedback.stopMusic();
+    _feedback.cancelPending();
+    _autoMoveTimer?.cancel();
     _tumbleTimer?.cancel();
     _faceTimer?.cancel();
     _rollGuardTimer?.cancel();
@@ -663,7 +675,12 @@ class _GameScreenState extends State<GameScreen>
       return;
     }
     if (widget.online != null) {
-      if (_canRoll) widget.online!.send('roll', actionId: _actionId());
+      if (_canRoll) {
+        // Tumble at once on tap; the server's number lands when it
+        // answers (online rolls used to show no motion at all).
+        _startTumble();
+        widget.online!.send('roll', actionId: _actionId());
+      }
       return;
     }
     final value = widget.rollDice();
@@ -704,6 +721,7 @@ class _GameScreenState extends State<GameScreen>
       // Mirror the old Ready action: accept the handoff locally, then ask
       // the server to roll. The server stays authoritative for the result.
       _apply(LudoRules.ready(state, actor: state.active.color));
+      _startTumble();
       widget.online!.send('roll', actionId: _actionId());
       return;
     }
@@ -879,39 +897,120 @@ class _GameScreenState extends State<GameScreen>
         color != state.movementOwner.color) {
       return;
     }
-    int? rollId;
+    // A number already picked from the chips under the board wins.
     if (selectedRoll != null &&
+        state.pending.length > 1 &&
         LudoRules.legalTokens(state, selectedRoll!).contains(token)) {
-      rollId = selectedRoll;
-    } else if (selectedRoll == null) {
-      final candidates = [
-        for (final roll in state.pending)
-          if (LudoRules.legalTokens(state, roll.id).contains(token)) roll,
-      ];
-      if (candidates.length == 1) {
-        rollId = candidates.single.id;
-        setState(() => selectedRoll = rollId);
-      } else if (candidates.length > 1) {
-        _showPickNumberHint();
+      setState(() => _choice = null);
+      _move(token, version, rollId: selectedRoll);
+      return;
+    }
+    final rolls = _rollsFor(token);
+    if (rolls.isEmpty) return;
+    if (rolls.length == 1) {
+      setState(() => _choice = null);
+      _move(token, version, rollId: rolls.single.id);
+      return;
+    }
+    // Several different numbers can move this token: show them ON the
+    // token and let the player pick (owner 2026-12-11).
+    setState(
+      () => _choice = TokenChoice(color: color, token: token, rolls: rolls),
+    );
+  }
+
+  Timer? _clockTimer;
+
+  /// Online, each phone turns the board so its OWN colour sits in the
+  /// bottom-right corner (Yellow's corner), like a real Ludo table; the
+  /// others sit around it in play order. Offline the board is fixed.
+  /// PlayerColor order red, green, yellow, blue is clockwise from the
+  /// top-left corner.
+  int get _turns {
+    final online = widget.online;
+    if (online == null) return 0;
+    return (PlayerColor.yellow.index - online.localColor.index + 4) % 4;
+  }
+
+  /// The colour shown in the corner that is [slot]'s on an unturned board.
+  PlayerColor _at(PlayerColor slot) =>
+      PlayerColor.values[(slot.index - _turns + 4) % 4];
+
+  /// The corner (named by its unturned colour) where [color] is shown.
+  PlayerColor _slotOf(PlayerColor color) =>
+      PlayerColor.values[(color.index + _turns) % 4];
+
+  /// The numbers on the token number picker.
+  TokenChoice? _choice;
+
+  /// Pending numbers that can legally move [token], one entry per
+  /// distinct face value (two pending 6s are the same choice).
+  List<({int id, int value})> _rollsFor(int token) {
+    final seen = <int>{};
+    return [
+      for (final roll in state.pending)
+        if (LudoRules.legalTokens(state, roll.id).contains(token) &&
+            seen.add(roll.value))
+          (id: roll.id, value: roll.value),
+    ];
+  }
+
+  void _chooseRoll(int rollId) {
+    final choice = _choice;
+    if (choice == null) return;
+    setState(() => _choice = null);
+    _move(choice.token, state.version, rollId: rollId);
+  }
+
+  /// AUTO MOVE (owner 2026-12-11): when the player has exactly one
+  /// possible move — one movable goti (tokens on the same square or all
+  /// in the yard count as one) and one number — it plays by itself after
+  /// a short pause. One goti with several numbers opens the number
+  /// picker on it instead. Never for AI seats (they play themselves) or
+  /// for another phone's seat online.
+  Timer? _autoMoveTimer;
+
+  void _maybeAutoPlay() {
+    _autoMoveTimer?.cancel();
+    _autoMoveTimer = null;
+    if (state.phase != TurnPhase.movement || !_canMove) return;
+    final owner = state.movementOwner;
+    if (owner.seatType == SeatType.ai) return;
+    final byPosition = <int, int>{};
+    for (final roll in state.pending) {
+      for (final token in LudoRules.legalTokens(state, roll.id)) {
+        byPosition.putIfAbsent(owner.progress[token], () => token);
+      }
+    }
+    if (byPosition.length != 1) return;
+    final token = byPosition.values.single;
+    final rolls = _rollsFor(token);
+    final version = state.version;
+    void fire() {
+      _autoMoveTimer = null;
+      if (!mounted || state.version != version) return;
+      // Let the die settle and any hop finish before playing.
+      if (_rolling || _moveAnimation != null) {
+        _autoMoveTimer = Timer(const Duration(milliseconds: 150), fire);
         return;
       }
-    } else if (state.pending.length == 1 &&
-        LudoRules.legalTokens(state, state.pending.single.id).contains(token)) {
-      rollId = state.pending.single.id;
+      if (rolls.length == 1) {
+        _moveToken(owner.color, token, version);
+      } else if (_choice == null) {
+        setState(
+          () => _choice = TokenChoice(
+            color: owner.color,
+            token: token,
+            rolls: rolls,
+          ),
+        );
+      }
     }
-    if (rollId == null) return;
-    _move(token, version, rollId: rollId);
+
+    _autoMoveTimer = Timer(GameScreen.autoMoveDelay, fire);
   }
 
-  /// Tells the player why a glowing token did not move: several pending
-  /// numbers could move it, so a number must be picked first. Shown as
-  /// a banner above the number chips (not a SnackBar, which would cover
-  /// the very chips the player needs to tap next).
-  bool _pickNumberHint = false;
 
-  void _showPickNumberHint() {
-    setState(() => _pickNumberHint = true);
-  }
 
   bool get _onlineAvailable =>
       widget.online == null ||
@@ -1101,7 +1200,22 @@ class _GameScreenState extends State<GameScreen>
     // FR-043: every local, AI and online transition feeds back here —
     // die rolls and token moves sound and vibrate per the Settings
     // toggles, and nothing else in the screen plays feedback.
-    _feedback.onStateChanged(state, next);
+    // Online: another player's roll arrives as a server snapshot — tumble
+    // the die for everyone watching, like a local roll.
+    if (widget.online != null &&
+        !_rolling &&
+        next.events.length > state.events.length &&
+        next.events
+            .sublist(state.events.length)
+            .any((e) => e.type == 'DIE_ROLLED')) {
+      _startTumble();
+    }
+    _feedback.onStateChanged(
+      state,
+      next,
+      landing: move?.moverDuration ?? Duration.zero,
+      steps: move?.steps ?? 1,
+    );
     final seatChanged = next.activeSeat != state.activeSeat;
     if (seatChanged) {
       // The die belongs to the player who rolled it (FR-033). Instant
@@ -1126,6 +1240,7 @@ class _GameScreenState extends State<GameScreen>
         : null;
     setState(() {
       state = next;
+      _choice = null;
       _moveAnimation = move;
       if (!state.pending.any((r) => r.id == selectedRoll) ||
           (selectedRoll != null &&
@@ -1136,11 +1251,6 @@ class _GameScreenState extends State<GameScreen>
       // tap on a glowing token moves it straight away.
       if (state.phase == TurnPhase.movement && state.pending.length == 1) {
         selectedRoll = state.pending.single.id;
-      }
-      // The pick-a-number hint only applies while several numbers wait
-      // with none picked.
-      if (selectedRoll != null || state.pending.length <= 1) {
-        _pickNumberHint = false;
       }
     });
     if (finisherColor != null && finisherHoldDuration != null) {
@@ -1158,6 +1268,7 @@ class _GameScreenState extends State<GameScreen>
     if (wasAiNoMove) _showAiNoMove(wasAiName);
     _save();
     _recordResult();
+    _maybeAutoPlay();
   }
 
   void _recordResult() {
@@ -1310,7 +1421,8 @@ class _GameScreenState extends State<GameScreen>
                         (p) => widget.online?.localColor == p.color,
                       );
                       if (hasLocal && compact) return shortHeight ? 143 : 158;
-                      if (hasLocal) return shortHeight ? 87 : 89;
+                      // Local seat: identity row, then the Mic/Chat/Speaker trio (44).
+      if (hasLocal) return shortHeight ? 108 : 120;
                       if (compact) return shortHeight ? 99 : 120;
                       return shortHeight ? 64 : 89;
                     }
@@ -1321,7 +1433,7 @@ class _GameScreenState extends State<GameScreen>
                     // each player's text far from its corner). The pane
                     // is the board width — the full width on phones —
                     // but never narrower than the rows need.
-                    final topColors = [PlayerColor.red, PlayerColor.green];
+                    final topColors = [_at(PlayerColor.red), _at(PlayerColor.green)];
                     final controlsHeight = shortHeight ? 44.0 : 58.0;
                     final fixedHeight =
                         2 +
@@ -1334,7 +1446,7 @@ class _GameScreenState extends State<GameScreen>
                         2 +
                         2 +
                         rowHeightFor(topColors) +
-                        rowHeightFor([PlayerColor.blue, PlayerColor.yellow]) +
+                        rowHeightFor([_at(PlayerColor.blue), _at(PlayerColor.yellow)]) +
                         controlsHeight;
                     final boardFit = max(
                       0.0,
@@ -1389,6 +1501,9 @@ class _GameScreenState extends State<GameScreen>
                             onMoveAnimationCompleted: _onMoveAnimationCompleted,
                             onTokenTap: (color, token) =>
                                 _moveToken(color, token, boardVersion),
+                            choice: _choice,
+                            onChoice: _chooseRoll,
+                            quarterTurns: _turns,
                           ),
                           // Held-pass banner overlays the board top so
                           // showing it never shifts the board or the die.
@@ -1422,8 +1537,8 @@ class _GameScreenState extends State<GameScreen>
                     );
                     final tallestColumn =
                         [
-                              [PlayerColor.red, PlayerColor.blue],
-                              [PlayerColor.green, PlayerColor.yellow],
+                              [_at(PlayerColor.red), _at(PlayerColor.blue)],
+                              [_at(PlayerColor.green), _at(PlayerColor.yellow)],
                             ]
                             .map(
                               (colors) => [
@@ -1494,16 +1609,16 @@ class _GameScreenState extends State<GameScreen>
                                 Row(
                                   children: [
                                     side(
-                                      PlayerColor.red,
-                                      PlayerColor.blue,
+                                      _at(PlayerColor.red),
+                                      _at(PlayerColor.blue),
                                       right: false,
                                     ),
                                     const SizedBox(width: 4),
                                     boardStack(landscapeBoard),
                                     const SizedBox(width: 4),
                                     side(
-                                      PlayerColor.green,
-                                      PlayerColor.yellow,
+                                      _at(PlayerColor.green),
+                                      _at(PlayerColor.yellow),
                                       right: true,
                                     ),
                                   ],
@@ -1589,8 +1704,8 @@ class _GameScreenState extends State<GameScreen>
                                   Center(child: boardStack(boardFit)),
                                   const SizedBox(height: 1),
                                   fittedRow([
-                                    PlayerColor.blue,
-                                    PlayerColor.yellow,
+                                    _at(PlayerColor.blue),
+                                    _at(PlayerColor.yellow),
                                   ]),
                                   // Controls sit BELOW the board in a FIXED-
                                   // height slot that is ALWAYS present,
@@ -1644,9 +1759,11 @@ class _GameScreenState extends State<GameScreen>
     if (players.length == 1) {
       return _profile(
         players.single,
+        // Right-hand seats (the Green and Yellow corners of the shown,
+        // possibly turned, board) align toward the right edge.
         bottom:
-            players.single.color == PlayerColor.green ||
-            players.single.color == PlayerColor.yellow,
+            _slotOf(players.single.color) == PlayerColor.green ||
+            _slotOf(players.single.color) == PlayerColor.yellow,
         showRollHint: showRollHint,
         shortHeight: shortHeight,
       );
@@ -1710,8 +1827,8 @@ class _GameScreenState extends State<GameScreen>
     final maxIdentityWidth = compactSeats ? (paneWidth - 16) / 2 - 76 : 112.0;
     final isLocal = widget.online?.localColor == player.color;
     final scaledIdentity = MediaQuery.textScalerOf(context).scale(66);
-    final identityWidth = isLocal
-        ? (compactSeats ? max(48.0, maxIdentityWidth) : 124.0)
+    final identityWidth = isLocal && compactSeats
+        ? max(48.0, maxIdentityWidth)
         : scaledIdentity.clamp(48.0, max(48.0, maxIdentityWidth)).toDouble();
     final identity = SizedBox(
       width: identityWidth,
@@ -1800,17 +1917,52 @@ class _GameScreenState extends State<GameScreen>
                           ),
                   ),
                 ),
+                // Online turn timer, seen by EVERY player: a ring around
+                // the active avatar that empties as the 30s run out (gold,
+                // then red in the last 10s). At zero the server passes
+                // the turn.
+                if (widget.online != null && active)
+                  Builder(
+                    builder: (_) {
+                      final seconds = widget.online!.remainingSeconds;
+                      if (seconds == null) return const SizedBox.shrink();
+                      return SizedBox(
+                        key: ValueKey('turn-timer-${player.color.name}'),
+                        width: avatarSize + 10,
+                        height: avatarSize + 10,
+                        child: CircularProgressIndicator(
+                          value: seconds / 30,
+                          strokeWidth: 3.5,
+                          backgroundColor: Colors.white24,
+                          color: seconds <= 10
+                              ? const Color(0xFFFF5A4E)
+                              : gold,
+                        ),
+                      );
+                    },
+                  ),
                 if (widget.online != null && !isLocal)
+                  // Pinned to the avatar's lower corner (inside the
+                  // identity column), so a seat at the screen edge can
+                  // never push the badge off screen.
                   Positioned(
-                    left: identityWidth / 2 + 25,
-                    top: 15,
+                    right: -4,
+                    bottom: -4,
                     child: Tooltip(
                       message: member?.micOn == true ? 'Mic On' : 'Mic Off',
-                      child: Icon(
-                        member?.micOn == true ? Icons.mic : Icons.mic_off,
-                        key: ValueKey('mic-status-${player.color.name}'),
-                        size: 16,
-                        color: member?.micOn == true ? gold : ivory,
+                      child: Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          color: navy,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: gold, width: 1),
+                        ),
+                        child: Icon(
+                          member?.micOn == true ? Icons.mic : Icons.mic_off,
+                          key: ValueKey('mic-status-${player.color.name}'),
+                          size: 14,
+                          color: member?.micOn == true ? gold : ivory,
+                        ),
                       ),
                     ),
                   ),
@@ -2121,7 +2273,7 @@ class _GameScreenState extends State<GameScreen>
               Text(
                 rank >= 0
                     ? '${_place(rank + 1)} place • Finished'
-                    : '${player.finishedCount}/4 home${active ? ' \u2022 Your turn' : ''}\n${player.hasCaptured ? 'Home unlocked' : '1 kill to unlock Home'}',
+                    : '${player.finishedCount}/4 home${!active ? '' : (widget.online == null ? player.seatType != SeatType.ai : isLocal) ? ' \u2022 Your turn' : ' \u2022 Playing'}\n${player.hasCaptured ? 'Home unlocked' : '1 kill to unlock Home'}',
                 textAlign: statusLeft ? TextAlign.left : TextAlign.right,
                 style: TextStyle(
                   color: const Color(0xFFDFE6F2),
@@ -2212,21 +2364,25 @@ class _GameScreenState extends State<GameScreen>
           ],
         );
       }
-      return Row(
+      // SRS: the die sits right beside the player's own avatar (like
+      // every other seat) and the Mic/Chat/Speaker trio sits BELOW the
+      // local player's name.
+      return Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          identity,
-          const SizedBox(width: 8),
-          // Expanded bounds the social+status column so its FittedBox
-          // status text scales inside the row instead of overflowing.
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [_localSocialControls(), statusContent],
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              identity,
+              const SizedBox(width: 8),
+              if (active) ...[dieColumn, const SizedBox(width: 10)],
+              // Expanded bounds the status so its FittedBox text scales
+              // inside the row instead of overflowing.
+              Expanded(child: statusContent),
+            ],
           ),
-          if (active) dieColumn,
+          _localSocialControls(),
         ],
       );
     }
@@ -2485,51 +2641,59 @@ class _GameScreenState extends State<GameScreen>
               ],
             ),
           ),
-        if (_pickNumberHint && state.pending.length > 1) ...[
-          const SizedBox(height: 8),
-          const LudogameInfoBanner(
-            'Pick a number first — tap a number, then tap the token.',
-          ),
-        ],
+        // Pending numbers are shown here for reading only (owner
+        // 2026-12-11): the player picks a number by tapping the goti,
+        // where the numbers pop up on the goti itself.
         if (state.pending.length > 1) ...[
           const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: state.pending.map((roll) {
-              final legal = LudoRules.legalTokens(state, roll.id).isNotEmpty;
-              return SizedBox(
-                width: 56,
-                height: 52,
-                child: OutlinedButton(
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final roll in state.pending) ...[
+                Container(
                   key: ValueKey('number-${roll.id}'),
-                  style: OutlinedButton.styleFrom(
-                    padding: EdgeInsets.zero,
-                    backgroundColor: selectedRoll == roll.id
-                        ? gold.withValues(alpha: .35)
-                        : Colors.white,
-                    side: BorderSide(
-                      color: selectedRoll == roll.id ? navy : gold,
-                      width: selectedRoll == roll.id ? 2 : 1,
+                  width: 34,
+                  height: 34,
+                  margin: const EdgeInsets.only(right: 6),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFFFFFBF0), Color(0xFFF0E2BE)],
                     ),
+                    border: Border.all(color: gold, width: 1.2),
                   ),
-                  onPressed:
-                      legal &&
-                          _canMove &&
-                          state.movementOwner.seatType == SeatType.human
-                      ? () => setState(() {
-                          selectedRoll = roll.id;
-                          _pickNumberHint = false;
-                        })
-                      : null,
                   child: Text(
                     '${roll.value}',
                     semanticsLabel:
                         'Pending ${roll.value}, result ${roll.id + 1}',
+                    style: const TextStyle(
+                      color: navy,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
                 ),
-              );
-            }).toList(),
+              ],
+              if (_canMove &&
+                  state.movementOwner.seatType == SeatType.human) ...[
+                const SizedBox(width: 4),
+                const Flexible(
+                  child: Text(
+                    'Tap a goti to move',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: ivory,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
         ],
       ],

@@ -106,7 +106,7 @@ void main() {
     final feedback = GameFeedback(store: store);
     await feedback.load();
     expect(feedback.soundOn, isTrue);
-    expect(feedback.musicOn, isTrue);
+    expect(feedback.musicOn, isFalse);
     expect(feedback.vibrationOn, isTrue);
     expect(feedback.reduceMotion, isFalse);
     expect(feedback.microphoneAllowed, isTrue);

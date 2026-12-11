@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'cross_tab_session.dart';
 
 abstract class AccountGateway {
   bool get configured;
@@ -114,7 +117,11 @@ class UnavailableAccounts implements AccountGateway {
 class SupabaseAccounts implements AccountGateway {
   SupabaseAccounts(this.client);
   final SupabaseClient client;
-  static const redirect = 'com.example.ludo_mobile://login-callback/';
+  /// Where email links (confirm, reset) return. On the web that is the
+  /// site the player is on; the app uses its own URL scheme.
+  static String get redirect => kIsWeb
+      ? '${Uri.base.origin}/'
+      : 'com.example.ludo_mobile://login-callback/';
   static Future<AccountGateway> fromEnvironment() async {
     const url = String.fromEnvironment('SUPABASE_URL');
     const key = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
@@ -143,6 +150,10 @@ class SupabaseAccounts implements AccountGateway {
         url: url,
         publishableKey: key,
         debug: false,
+      );
+      followOtherTabSignIn(
+        sdk.client,
+        'sb-${uri.host.split('.').first}-auth-token',
       );
       return SupabaseAccounts(sdk.client);
     } catch (_) {

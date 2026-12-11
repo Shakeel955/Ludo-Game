@@ -47,9 +47,9 @@ void main() {
     expect(stateOf(tester).players[0].progress, [0, -1, -1, -1]);
     expect(stateOf(tester).pending.map((r) => r.value), [6, 3]);
 
-    // Pick the 3 first: R1 moves exactly 3, the six stays pending.
-    await tap(tester, find.byKey(const ValueKey('number-1')));
-    await tap(tester, find.byKey(const ValueKey('board-token-R1')));
+    // Pick the 3 first ON the goti: R1 moves exactly 3, the six stays.
+    final three = stateOf(tester).pending.firstWhere((r) => r.value == 3);
+    await tap(tester, find.byKey(ValueKey('token-choice-${three.id}')));
     expect(stateOf(tester).players[0].progress, [3, -1, -1, -1]);
     expect(stateOf(tester).pending.map((r) => r.value), [6]);
 

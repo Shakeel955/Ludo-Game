@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:flame/game.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/rules/board_geometry.dart';
@@ -53,7 +52,22 @@ class BoardView extends StatefulWidget {
     this.reducedMotion = false,
     this.moveAnimation,
     this.onMoveAnimationCompleted,
+    this.choice,
+    this.onChoice,
+    this.quarterTurns = 0,
   });
+
+  /// Clockwise quarter turns to show the board at (0 = Red top-left).
+  /// Online each phone turns the board so its own colour is bottom-right.
+  final int quarterTurns;
+
+  /// Number picker shown on a tapped token that several pending numbers
+  /// could move: one chip per number, drawn just above the token. Null
+  /// hides it.
+  final TokenChoice? choice;
+
+  /// Called with the pending roll id the player picked from [choice].
+  final void Function(int rollId)? onChoice;
   final MatchState state;
   final Set<int> legalTokens;
 
@@ -188,36 +202,94 @@ class _BoardViewState extends State<BoardView> with TickerProviderStateMixin {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(9),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              GameWidget(game: game),
-              if (widget.onTokenTap != null)
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final size = Size(
-                      constraints.maxWidth,
-                      constraints.maxHeight,
-                    );
-                    final placements = BoardArtPainter.tokenPlacements(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final size = Size(constraints.maxWidth, constraints.maxHeight);
+              final placements = widget.onTokenTap == null
+                  ? const <BoardTokenPlacement>[]
+                  : BoardArtPainter.tokenPlacements(
                       widget.state,
                       widget.legalTokens,
                       size,
                     );
-                    return Stack(
+              final chosen = widget.choice == null
+                  ? null
+                  : placements
+                        .where(
+                          (p) =>
+                              p.color == widget.choice!.color &&
+                              p.token == widget.choice!.token,
+                        )
+                        .firstOrNull;
+              return Stack(
+                fit: StackFit.expand,
+                clipBehavior: Clip.none,
+                children: [
+                  // The board and its tap targets turn together, so taps
+                  // still land on the drawn goti.
+                  RotatedBox(
+                    quarterTurns: widget.quarterTurns,
+                    child: Stack(
+                      fit: StackFit.expand,
                       children: [
+                        // Drawn only when something changes (a new state, a
+                        // hop, a pop) — the old game loop repainted 60 times
+                        // a second even while nothing moved.
+                        RepaintBoundary(
+                          child: ColoredBox(
+                            color: ivory,
+                            child: AnimatedBuilder(
+                              animation: _move,
+                              builder: (_, _) => CustomPaint(
+                                painter: BoardArtPainter(
+                                  state: game.state,
+                                  legalTokens: game.legalTokens,
+                                  moveAnimation: game.moveAnimation,
+                                  moveProgress: game.moveProgress,
+                                  reducedMotion: game.reducedMotion,
+                                  quarterTurns: widget.quarterTurns,
+                                ),
+                                child: const SizedBox.expand(),
+                              ),
+                            ),
+                          ),
+                        ),
                         for (final placement in placements)
                           _tokenHit(placement),
                       ],
-                    );
-                  },
-                ),
-            ],
+                    ),
+                  ),
+                  // The number picker stays upright, placed over where the
+                  // goti appears on the turned board.
+                  if (chosen != null)
+                    _choiceChips(
+                      BoardTokenPlacement(
+                        color: chosen.color,
+                        token: chosen.token,
+                        center: _turn(chosen.center, size),
+                        radius: chosen.radius,
+                        legal: chosen.legal,
+                      ),
+                      size,
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ),
     ),
   );
+
+  /// Where [point] (unturned board pixels) appears after the board is
+  /// turned [BoardView.quarterTurns] times clockwise.
+  Offset _turn(Offset point, Size size) {
+    var p = point;
+    for (var i = 0; i < widget.quarterTurns % 4; i++) {
+      p = Offset(size.height - p.dy, p.dx);
+    }
+    return p;
+  }
 
   Widget _tokenHit(BoardTokenPlacement placement) {
     // FR-070: the tap target never changes with legality — only the drawn
@@ -268,6 +340,95 @@ class _BoardViewState extends State<BoardView> with TickerProviderStateMixin {
     );
   }
 
+  /// The number chips above a token (one per pending number that can
+  /// move it). Kept inside the board: near the top edge they sit below
+  /// the token instead, and they are clamped to the board's sides.
+  Widget _choiceChips(BoardTokenPlacement placement, Size size) {
+    final rolls = widget.choice!.rolls;
+    const chip = 36.0, gap = 6.0;
+    final width = rolls.length * chip + (rolls.length - 1) * gap + 12;
+    const height = chip + 12;
+    final above = placement.center.dy - placement.radius - height - 4;
+    final top = above >= 0
+        ? above
+        : placement.center.dy + placement.radius + 4;
+    final left = (placement.center.dx - width / 2)
+        .clamp(0.0, math.max(0.0, size.width - width))
+        .toDouble();
+    return Positioned(
+      key: const ValueKey('token-choice'),
+      left: left,
+      top: top.clamp(0.0, math.max(0.0, size.height - height)).toDouble(),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: widget.reducedMotion ? 1 : .6, end: 1),
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutBack,
+        builder: (_, scale, child) =>
+            Transform.scale(scale: scale, child: child),
+        child: Container(
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            color: const Color(0xF20B1A33),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: gold, width: 1.5),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x99000000),
+                blurRadius: 10,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < rolls.length; i++) ...[
+                if (i > 0) const SizedBox(width: gap),
+                Semantics(
+                  button: true,
+                  label: 'Move with ${rolls[i].value}',
+                  child: GestureDetector(
+                    key: ValueKey('token-choice-${rolls[i].id}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => widget.onChoice?.call(rolls[i].id),
+                    child: Container(
+                      width: chip,
+                      height: chip,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(9),
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFFFFF4D6), Color(0xFFF0CB76)],
+                        ),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x55000000),
+                            blurRadius: 3,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Text(
+                        '${rolls[i].value}',
+                        style: const TextStyle(
+                          color: Color(0xFF0B1A33),
+                          fontSize: 19,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   /// The gold ring + glow around a legal token. With reduced motion it is
   /// drawn statically; otherwise it pops once via [_pop].
   Widget _legalRing(BoardTokenPlacement placement) {
@@ -299,6 +460,19 @@ class _BoardViewState extends State<BoardView> with TickerProviderStateMixin {
   }
 }
 
+/// The numbers offered on a tapped token: its owner, index and the
+/// pending rolls (id + face value) that can legally move it.
+class TokenChoice {
+  const TokenChoice({
+    required this.color,
+    required this.token,
+    required this.rolls,
+  });
+  final PlayerColor color;
+  final int token;
+  final List<({int id, int value})> rolls;
+}
+
 /// One token exactly as [BoardArtPainter] draws it: board position, visual
 /// radius (already grown ~18% when legal) and legality. Shared by the
 /// painter and the tap overlay so taps land on the drawn token.
@@ -322,7 +496,10 @@ class BoardTokenPlacement {
   String get id => '${color.name[0].toUpperCase()}${token + 1}';
 }
 
-class _BoardGame extends FlameGame {
+/// What the board paints: the committed state, legal tokens and the hop
+/// in progress. (It used to be a Flame game loop; a plain painter driven
+/// by the hop animation does the same with no idle repaints.)
+class _BoardGame {
   _BoardGame(this.state, this.legalTokens);
   MatchState state;
   Set<int> legalTokens;
@@ -334,19 +511,6 @@ class _BoardGame extends FlameGame {
   /// (0..1). Set from the widget; the Flame loop repaints every frame.
   TokenMoveAnimation? moveAnimation;
   double moveProgress = 0;
-  @override
-  Color backgroundColor() => ivory;
-  @override
-  void render(Canvas canvas) {
-    super.render(canvas);
-    BoardArtPainter(
-      state: state,
-      legalTokens: legalTokens,
-      moveAnimation: moveAnimation,
-      moveProgress: moveProgress,
-      reducedMotion: reducedMotion,
-    ).paint(canvas, Size(size.x, size.y));
-  }
 }
 
 /// A token that was captured by the moving token: it sits on the
@@ -470,7 +634,10 @@ class TokenMoveAnimation {
     required MatchState before,
     required MatchState after,
   }) {
-    if (after.version != before.version + 1) return null;
+    // Online snapshots can skip versions (two actions between polls);
+    // the token diff below still finds the single mover, and anything
+    // more ambiguous returns null.
+    if (after.version <= before.version) return null;
     ({PlayerColor color, int token, int old, int next})? mover;
     final captured = <({PlayerColor color, int token, int old})>[];
     for (final player in before.players) {
@@ -528,10 +695,16 @@ class BoardArtPainter extends CustomPainter {
     this.moveAnimation,
     this.moveProgress = 0,
     this.reducedMotion = false,
+    this.quarterTurns = 0,
   });
   final MatchState state;
   final Set<int> legalTokens;
   final bool hero;
+
+  /// Clockwise quarter turns the board is shown rotated by (online: the
+  /// player's own colour sits bottom-right). Token numbers are drawn
+  /// counter-rotated so they always read upright.
+  final int quarterTurns;
 
   /// FR-043: with reduced motion a capture shows no flight — the victim
   /// is already in its yard and only the capture flash ring plays.
@@ -876,6 +1049,7 @@ class BoardArtPainter extends CustomPainter {
         playerColors[placement.color]!,
         placement.legal,
         label: hero ? null : '${placement.token + 1}',
+        labelTurns: quarterTurns,
       );
     }
     _paintMoveAnimation(canvas, u);
@@ -1092,6 +1266,7 @@ class BoardArtPainter extends CustomPainter {
       playerColors[anim.color]!,
       false,
       label: '${anim.token + 1}',
+      labelTurns: quarterTurns,
     );
     // Captured tokens wait on the destination cell while the mover
     // hops, then fly back to their yard slots along an arc (each is
@@ -1152,6 +1327,7 @@ class BoardArtPainter extends CustomPainter {
           playerColors[victim.color]!,
           false,
           label: '${victim.token + 1}',
+          labelTurns: quarterTurns,
         );
       }
     }
@@ -1176,6 +1352,7 @@ class BoardArtPainter extends CustomPainter {
     Color color,
     bool legal, {
     String? label,
+    int labelTurns = 0,
   }) {
     final p = Paint()..isAntiAlias = true;
     if (legal) {
@@ -1198,49 +1375,105 @@ class BoardArtPainter extends CustomPainter {
       );
       p.style = PaintingStyle.fill;
     }
+    // Soft contact shadow, offset down so the goti sits ON the board.
     canvas.drawCircle(
-      center + Offset(0, radius * .07),
-      radius,
-      p..color = const Color(0x66000000),
+      center + Offset(0, radius * .12),
+      radius * 1.02,
+      p
+        ..color = const Color(0x73000000)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, radius * .12),
     );
-    canvas.drawCircle(center, radius, p..color = const Color(0xFFB78327));
-    // A narrow metallic rim, with a flat colored inset. The outer radius and
-    // token centers retain the 88%-of-cell footprint (owner 2026-11-29:
-    // gotis must nearly fill their cell, like the reference image) and
-    // stack positions.
+    p.maskFilter = null;
+    // Polished gold rim: a dark outer bevel, then a bright sweep.
+    canvas.drawCircle(center, radius, p..color = const Color(0xFF8C5E14));
+    // A narrow metallic rim, with a coloured enamel inset. The outer
+    // radius and token centers retain the 88%-of-cell footprint (owner
+    // 2026-11-29: gotis must nearly fill their cell) and stack positions.
     canvas.drawCircle(
       center,
-      radius * .91,
+      radius * .93,
       p
-        ..shader = const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFFFFF5CE), Color(0xFFF4CF68), Color(0xFFB78327)],
-          stops: [0, .55, 1],
+        ..shader = const SweepGradient(
+          colors: [
+            Color(0xFFFFF5CE),
+            Color(0xFFE2B04A),
+            Color(0xFFB78327),
+            Color(0xFFF7D77C),
+            Color(0xFFFFF5CE),
+          ],
+          stops: [0, .3, .55, .8, 1],
+          transform: GradientRotation(-math.pi * .75),
         ).createShader(Rect.fromCircle(center: center, radius: radius)),
     );
-    p.shader = null;
-    canvas.drawCircle(center, radius * .76, p..color = color);
+    // Enamel body: lit from the top-left, deeper toward the edge.
     canvas.drawCircle(
       center,
-      radius * .72,
+      radius * .77,
+      p
+        ..shader = RadialGradient(
+          center: const Alignment(-.35, -.4),
+          radius: 1.05,
+          colors: [
+            Color.lerp(color, Colors.white, .32)!,
+            color,
+            Color.lerp(color, navy, .38)!,
+          ],
+          stops: const [0, .55, 1],
+        ).createShader(Rect.fromCircle(center: center, radius: radius * .77)),
+    );
+    p.shader = null;
+    canvas.drawCircle(
+      center,
+      radius * .75,
       p
         ..style = PaintingStyle.stroke
-        ..strokeWidth = radius * .06
-        ..color = Color.lerp(color, navy, .25)!,
+        ..strokeWidth = radius * .05
+        ..color = Color.lerp(color, navy, .45)!,
     );
     p.style = PaintingStyle.fill;
+    // Ivory crown with a jewel centre.
     canvas.drawCircle(
       center,
       radius * (label == null ? .45 : .56),
-      p..color = const Color(0xFFFFF4CF),
+      p
+        ..shader = RadialGradient(
+          center: const Alignment(-.3, -.35),
+          colors: const [Color(0xFFFFFDF2), Color(0xFFF3DFA6)],
+        ).createShader(Rect.fromCircle(center: center, radius: radius * .56)),
     );
+    p.shader = null;
     if (label == null) {
       canvas.drawCircle(
         center,
         radius * .29,
-        p..color = Color.lerp(color, navy, .18)!,
+        p
+          ..shader = RadialGradient(
+            center: const Alignment(-.35, -.4),
+            colors: [
+              Color.lerp(color, Colors.white, .45)!,
+              Color.lerp(color, navy, .22)!,
+            ],
+          ).createShader(Rect.fromCircle(center: center, radius: radius * .29)),
       );
+      p.shader = null;
+      // Specular glint on the jewel and a shine arc on the enamel.
+      canvas.drawCircle(
+        center + Offset(-radius * .1, -radius * .11),
+        radius * .07,
+        p..color = const Color(0xCCFFFFFF),
+      );
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius * .64),
+        math.pi * 1.08,
+        math.pi * .42,
+        false,
+        p
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = radius * .08
+          ..color = const Color(0x66FFFFFF),
+      );
+      p.style = PaintingStyle.fill;
     } else {
       final text = TextPainter(
         text: TextSpan(
@@ -1255,7 +1488,11 @@ class BoardArtPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      text.paint(canvas, center - Offset(text.width / 2, text.height / 2));
+      canvas.save();
+      canvas.translate(center.dx, center.dy);
+      if (labelTurns % 4 != 0) canvas.rotate(-labelTurns * math.pi / 2);
+      text.paint(canvas, Offset(-text.width / 2, -text.height / 2));
+      canvas.restore();
       text.dispose();
     }
   }

@@ -140,7 +140,7 @@ void main() {
     final base = LudoRules.start(startingSeat: 0);
     final fixture = base.copyWith(
       players: [
-        base.players[0].copyWith(progress: [0, -1, -1, -1]),
+        base.players[0].copyWith(progress: [0, 10, -1, -1]),
         base.players[1],
       ],
     );

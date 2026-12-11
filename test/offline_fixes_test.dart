@@ -264,7 +264,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Token legal for several numbers shows pick-a-number hint',
+  testWidgets('Token legal for several numbers shows the numbers on it',
       (tester) async {
     final dice = [6, 3].iterator;
     final base = LudoRules.start(startingSeat: 0);
@@ -290,12 +290,22 @@ void main() {
     await tap(tester, find.byKey(const ValueKey('roll-die')));
     await tap(tester, find.byKey(const ValueKey('roll-die')));
     expect(stateOf(tester).pending.map((r) => r.value), [6, 3]);
-    // R1 can move with either number: no silent failure, no auto-spend
-    // of the six — a hint tells the player to pick a number first.
+    // R1 can move with either number: nothing is auto-spent — the
+    // numbers pop up ON the token and the player picks one.
     await tap(tester, find.byKey(const ValueKey('board-token-R1')));
     expect(stateOf(tester).players[0].progress, [0, -1, -1, -1]);
     expect(stateOf(tester).pending.map((r) => r.value), [6, 3]);
-    expect(find.textContaining('Pick a number first'), findsOneWidget);
+    final picker = find.byKey(const ValueKey('token-choice'));
+    expect(picker, findsOneWidget);
+    expect(
+      find.descendant(of: picker, matching: find.text('6')),
+      findsOneWidget,
+    );
+    final three = stateOf(tester).pending.firstWhere((r) => r.value == 3);
+    await tap(tester, find.byKey(ValueKey('token-choice-${three.id}')));
+    expect(stateOf(tester).players[0].progress, [3, -1, -1, -1]);
+    expect(stateOf(tester).pending.map((r) => r.value), [6]);
+    expect(picker, findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

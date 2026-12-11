@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/ludo_app.dart'
@@ -38,8 +40,24 @@ class _AccountScreenState extends State<AccountScreen> {
   bool privacyAccepted = false;
   String? message;
   bool needsConfirmation = false;
+  StreamSubscription<bool>? _authChanges;
+
+  @override
+  void initState() {
+    super.initState();
+    // Confirming the email opens a new browser tab that signs in there;
+    // the session reaches this tab too, so leave the form by itself.
+    _authChanges = widget.accounts.changes.listen((recovery) {
+      if (!mounted || recovery || busy) return;
+      if (current == AccountForm.updatePassword) return;
+      if (widget.accounts.userId == null) return;
+      Navigator.pushReplacementNamed(context, widget.successRoute);
+    });
+  }
+
   @override
   void dispose() {
+    _authChanges?.cancel();
     email.dispose();
     password.dispose();
     super.dispose();

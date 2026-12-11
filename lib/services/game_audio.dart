@@ -42,20 +42,36 @@ class PlayerAudio implements GameAudio {
   };
   static const _musicVolume = 0.28;
 
-  final _sfx = <Sfx, AudioPlayer>{};
+  /// Each sound keeps its players loaded: the file is set ONCE and every
+  /// play just rewinds and resumes (reloading the file on each play was
+  /// slow and made rapid sounds stutter). Step ticks fire several times a
+  /// second, so they rotate through a small pool.
+  final _sfx = <Sfx, List<Future<AudioPlayer>>>{};
+  final _next = <Sfx, int>{};
   AudioPlayer? _music;
   bool _musicWanted = false;
+
+  static int _poolSize(Sfx sfx) => sfx == Sfx.move ? 3 : 1;
+
+  Future<AudioPlayer> _load(Sfx sfx) async {
+    final player = AudioPlayer();
+    await player.setReleaseMode(ReleaseMode.stop);
+    await player.setVolume(_volume[sfx]!);
+    await player.setSource(AssetSource('audio/${sfx.name}.wav'));
+    return player;
+  }
 
   @override
   void play(Sfx sfx) {
     _guard(() async {
-      final player = _sfx[sfx] ??= AudioPlayer()
-        ..setPlayerMode(PlayerMode.lowLatency);
-      await player.stop();
-      await player.play(
-        AssetSource('audio/${sfx.name}.wav'),
-        volume: _volume[sfx],
-      );
+      final pool = _sfx[sfx] ??= [
+        for (var i = 0; i < _poolSize(sfx); i++) _load(sfx),
+      ];
+      final index = (_next[sfx] ?? 0) % pool.length;
+      _next[sfx] = index + 1;
+      final player = await pool[index];
+      await player.seek(Duration.zero);
+      await player.resume();
     });
   }
 

@@ -184,7 +184,7 @@ void main() {
       final fixture = base.copyWith(
         players: [
           base.players[0],
-          base.players[1].copyWith(progress: [0, -1, -1, -1]),
+          base.players[1].copyWith(progress: [0, 5, -1, -1]),
         ],
       );
       await tester.pumpWidget(
@@ -199,12 +199,12 @@ void main() {
       await tester.pump();
       await tap(tester, find.byKey(const ValueKey('roll-die')));
       expect(stateOf(tester).phase, TurnPhase.movement);
-      await tap(tester, find.byKey(const ValueKey('board-token-Y2')));
-      expect(stateOf(tester).players[1].progress, [0, -1, -1, -1]);
+      await tap(tester, find.byKey(const ValueKey('board-token-Y3')));
+      expect(stateOf(tester).players[1].progress, [0, 5, -1, -1]);
       expect(stateOf(tester).phase, TurnPhase.movement);
       expect(tester.takeException(), isNull);
       await tap(tester, find.byKey(const ValueKey('board-token-Y1')));
-      expect(stateOf(tester).players[1].progress, [1, -1, -1, -1]);
+      expect(stateOf(tester).players[1].progress, [1, 5, -1, -1]);
       expect(tester.takeException(), isNull);
     },
   );

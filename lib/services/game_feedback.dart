@@ -89,7 +89,52 @@ class GameFeedback {
 
   /// A token moved: a step sound and light haptic — or the capture sound
   /// and a heavy haptic when it captured; a chime when it reached home.
-  void tokenMoved({required bool captured, bool finished = false}) {
+  ///
+  /// [landing] is how long the goti takes to reach the square. A capture
+  /// plays a step now and the hit (sound + heavy haptic) when it lands,
+  /// so the smack matches the moment the goti is struck.
+  void tokenMoved({
+    required bool captured,
+    bool finished = false,
+    Duration landing = Duration.zero,
+    int steps = 1,
+  }) {
+    if (landing > Duration.zero) {
+      // One soft tick per square as the goti hops (like a real board),
+      // then the landing: the hit on a capture, the chime at home.
+      _landingTimer?.cancel();
+      final hops = steps < 1 ? 1 : steps;
+      final hop = landing ~/ hops;
+      var done = 0;
+      void land() {
+        if (captured) {
+          _sound(Sfx.capture);
+          if (vibrationOn) _vibrateHeavy();
+        } else {
+          _sound(finished ? Sfx.home : Sfx.move);
+          if (vibrationOn) _vibrate();
+        }
+      }
+
+      if (hops == 1 || hop <= Duration.zero) {
+        _landingTimer = Timer(landing, () {
+          _landingTimer = null;
+          land();
+        });
+        return;
+      }
+      _landingTimer = Timer.periodic(hop, (timer) {
+        done++;
+        if (done >= hops) {
+          timer.cancel();
+          _landingTimer = null;
+          land();
+        } else {
+          _sound(Sfx.move);
+        }
+      });
+      return;
+    }
     _sound(
       captured
           ? Sfx.capture
@@ -104,6 +149,15 @@ class GameFeedback {
         _vibrate();
       }
     }
+  }
+
+  Timer? _landingTimer;
+
+  /// Drops a capture hit still waiting for its goti to land (the game
+  /// screen was closed).
+  void cancelPending() {
+    _landingTimer?.cancel();
+    _landingTimer = null;
   }
 
   /// The match ended with a winner: the win fanfare.
@@ -130,7 +184,12 @@ class GameFeedback {
   /// call here covers them all. New events are the ones appended after
   /// [oldState]'s event log; a die roll feeds back once, and a token
   /// move feeds back once even when it also captures or finishes.
-  void onStateChanged(MatchState oldState, MatchState newState) {
+  void onStateChanged(
+    MatchState oldState,
+    MatchState newState, {
+    Duration landing = Duration.zero,
+    int steps = 1,
+  }) {
     final newEvents = newState.events.length > oldState.events.length
         ? newState.events.sublist(oldState.events.length)
         : const <RuleEvent>[];
@@ -164,7 +223,12 @@ class GameFeedback {
     if (won) {
       matchWon();
     } else if (moved) {
-      tokenMoved(captured: captured, finished: finished);
+      tokenMoved(
+        captured: captured,
+        finished: finished,
+        landing: landing,
+        steps: steps,
+      );
     }
   }
 

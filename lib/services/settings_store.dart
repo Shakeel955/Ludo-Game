@@ -10,7 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class AppSettings {
   const AppSettings({
     this.sound = true,
-    this.music = true,
+    this.music = false,
     this.vibration = true,
     this.reducedMotion = false,
     this.microphone = true,
@@ -86,7 +86,7 @@ class SettingsStore {
     try {
       return AppSettings(
         sound: await backend.readBool(soundKey) ?? true,
-        music: await backend.readBool(musicKey) ?? true,
+        music: await backend.readBool(musicKey) ?? false,
         vibration: await backend.readBool(vibrationKey) ?? true,
         reducedMotion: await backend.readBool(reducedMotionKey) ?? false,
         microphone: await backend.readBool(microphoneKey) ?? true,
