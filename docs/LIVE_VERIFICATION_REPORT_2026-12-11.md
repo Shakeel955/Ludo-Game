@@ -52,7 +52,7 @@ Each run creates 4 temporary users, plays, then deletes them.
 | Item | Why it can't be done from here | What to do |
 |---|---|---|
 | Voice listen test | Needs two real devices with microphones. | Two devices, two accounts, private room, both tap **Mic**, confirm you hear each other. |
-| Rotate LiveKit secret | The secret was shared in chat. | Create a new key in LiveKit, put it in `.env`, ask Claude to set it live. |
+| Rotate LiveKit secret | The secret was shared in chat. | Create a new key in LiveKit, put it in `.env`, then set it live with the Supabase CLI (`supabase secrets set`). |
 | Android APK | No Android SDK on this PC. | Install Android Studio (SDK), then `flutter build apk`. |
 | Real ads | Needs your AdMob account + consent wording (AT-40). | Create AdMob app, give ad unit IDs. Test ads run until then. |
 | Web hosting | Needs a hosting choice. | `build/web` is ready to upload (Firebase Hosting / Netlify / Vercel). |
