@@ -76,6 +76,36 @@ void main() {
     });
   }
 
+  // Owner 2026-12-11: Yellow's avatar jumped sideways when its turn
+  // came (the die appearing beside it moved the identity). Avatars must
+  // stay pinned to their corner on every turn.
+  for (final size in [const Size(361, 740), const Size(390, 844)]) {
+    testWidgets('avatars do not move when the turn changes at $size', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      // Red rolls a 1 with every token in the yard: no move, turn passes.
+      await tester.pumpWidget(MainApp(nextInt: (_) => 0, rollDice: () => 1));
+      await tap(tester, find.text('Play as Guest'));
+      await tap(tester, find.text('Same Phone'));
+      await tap(tester, find.text('Start Game'));
+      await tester.pump(const Duration(milliseconds: 300));
+      final redBefore = tester.getCenter(find.text('Red').first);
+      final yellowBefore = tester.getCenter(find.text('Yellow').first);
+      await tap(tester, find.byKey(const ValueKey('roll-die')));
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final die = tester.getCenter(find.byKey(const ValueKey('roll-die')));
+      expect(die.dy, greaterThan(size.height / 2), reason: 'turn passed to Yellow');
+      expect(tester.getCenter(find.text('Red').first), redBefore);
+      expect(tester.getCenter(find.text('Yellow').first), yellowBefore);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   // Phones in portrait keep players above/below and centre the group.
   for (final size in [const Size(360, 640), const Size(390, 844), const Size(430, 932)]) {
     testWidgets('portrait layout hugs the board at $size', (tester) async {

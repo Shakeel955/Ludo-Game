@@ -2260,14 +2260,14 @@ class _GameScreenState extends State<GameScreen>
               const SizedBox(width: 8),
               Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [avatarAndDie, ?dieLabel],
               ),
             ]
           : [
               Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [avatarAndDie, ?dieLabel],
               ),
               const SizedBox(width: 8),
