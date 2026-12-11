@@ -278,7 +278,11 @@ class _LobbyState extends State<_Lobby> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       session.start();
       session.reconnect();
-    } else {
+    } else if (state != AppLifecycleState.inactive) {
+      // Only a real background (hidden/paused/detached) stops presence.
+      // `inactive` is a focus loss: a browser window blur, the
+      // notification shade, a screenshot tool. Treating it as leaving
+      // dropped the seat after 90 s although the player never left.
       session.pause();
     }
   }

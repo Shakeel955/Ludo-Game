@@ -221,10 +221,10 @@ void main() {
     // BoardArtPainter.ring as flat gold-rim counters, not pawns or balls.
     expect(find.byType(BoardView), findsOneWidget);
     expect(find.byKey(const ValueKey('roll-die')), findsOneWidget);
-    // The die is bigger now, with larger pips, so the result reads clearly.
+    // The die stays at least the 44 px minimum touch target.
     final die = tester.getSize(find.byKey(const ValueKey('roll-die')));
-    expect(die.width, greaterThanOrEqualTo(56));
-    expect(die.height, greaterThanOrEqualTo(56));
+    expect(die.width, greaterThanOrEqualTo(44));
+    expect(die.height, greaterThanOrEqualTo(44));
     expect(tester.takeException(), isNull);
   });
 }

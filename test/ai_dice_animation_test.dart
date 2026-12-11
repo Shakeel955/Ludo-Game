@@ -195,8 +195,8 @@ void main() {
       'Tap to roll',
     );
     final die = tester.getSize(find.byKey(const ValueKey('roll-die')));
-    expect(die.width, 64);
-    expect(die.height, 64);
+    expect(die.width, dieSizeDp);
+    expect(die.height, dieSizeDp);
     await tap(tester, find.byKey(const ValueKey('roll-die')));
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('die-label'))).data,

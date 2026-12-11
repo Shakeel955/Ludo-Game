@@ -46,8 +46,9 @@ List<Offset> diePipPoints(int value) => <Offset>[
 /// The one die size, everywhere: top and bottom rows, human and AI
 /// (owner 2026-11-29: the die changed size between sides and looked
 /// blurry). Player rows are fixed-height with NO scaling, so the die
-/// always renders at exactly this size, crisp.
-const double dieSizeDp = 64;
+/// always renders at exactly this size, crisp. 50 dp since 2026-12-11
+/// (owner: 64 was too big); 50 keeps >= 44 px even where scaled.
+const double dieSizeDp = 50;
 
 /// Face shown before the first roll (and whenever no roll is in play).
 /// The die must always read as a real die ready to tap — never a blank
@@ -372,7 +373,9 @@ class _GameScreenState extends State<GameScreen>
       if (lifecycle == AppLifecycleState.resumed) {
         widget.online!.start();
         widget.online!.reconnect();
-      } else {
+      } else if (lifecycle != AppLifecycleState.inactive) {
+        // Focus loss (`inactive`: window blur, notification shade) keeps
+        // presence and voice; only a real background disconnects.
         widget.online!.pause();
         _social?.closeVoice();
       }
@@ -1754,7 +1757,7 @@ class _GameScreenState extends State<GameScreen>
           elevation: 0,
           shadowColor: const Color(0x99040C1C),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(dieSizeDp / 4),
             side: BorderSide(
               color: _rolling
                   ? const Color(0xFFFFE7A4)
@@ -1772,7 +1775,7 @@ class _GameScreenState extends State<GameScreen>
         // so it reads at a glance as a die ready to tap. A rolled face
         // paints full-strength navy pips.
         child: CustomPaint(
-          size: const Size(56, 56),
+          size: const Size(dieSizeDp - 8, dieSizeDp - 8),
           painter: _DiePips(dieDisplayFace(dieFace), muted: dieIsIdle(dieFace)),
         ),
       ),
@@ -1811,7 +1814,7 @@ class _GameScreenState extends State<GameScreen>
             },
             child: Container(
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(dieSizeDp / 4),
                 // Latest premium 3D-feel face: glossy ivory-to-champagne
                 // gradient, brightest at the top-left like light falling
                 // on a real die, with a soft drop shadow.

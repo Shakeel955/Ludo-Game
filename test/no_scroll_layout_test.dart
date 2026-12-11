@@ -171,10 +171,10 @@ void main() {
   testWidgets('Large board at 320dp width, 2.0 text scale', (tester) async {
     await pumpGame(tester, size: const Size(320, 640), textScale: 2.0);
     expectOneScreen(tester, tall: true);
-    // The 64dp die fits without overflow at 2.0 text scale.
+    // The die (dieSizeDp) fits without overflow at 2.0 text scale.
     final die = tester.getSize(find.byKey(const ValueKey('roll-die')));
-    expect(die.width, 64);
-    expect(die.height, 64);
+    expect(die.width, dieSizeDp);
+    expect(die.height, dieSizeDp);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -207,8 +207,8 @@ void main() {
     expect(painter.value, 6, reason: 'idle die shows face 6 pips');
     expect(painter.muted, isTrue, reason: 'idle 6 is muted placeholder');
     final die = tester.getSize(find.byKey(const ValueKey('roll-die')));
-    expect(die.width, 64);
-    expect(die.height, 64);
+    expect(die.width, dieSizeDp);
+    expect(die.height, dieSizeDp);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

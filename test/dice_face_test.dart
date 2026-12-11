@@ -115,8 +115,8 @@ void main() {
     expect(painter.value, 6, reason: 'idle die must show face 6 pips');
     expect(painter.muted, isTrue, reason: 'idle 6 is the muted placeholder');
     final die = tester.getSize(find.byKey(const ValueKey('roll-die')));
-    expect(die.width, 64);
-    expect(die.height, 64);
+    expect(die.width, dieSizeDp);
+    expect(die.height, dieSizeDp);
     expect(
       tester.widget<Text>(find.byKey(const ValueKey('die-label'))).data,
       'Tap to roll',
@@ -253,7 +253,7 @@ void main() {
     },
   );
 
-  testWidgets('Die paint is crisp: exact 56px paint, unscaled 64dp die', (
+  testWidgets('Die paint is crisp: exact paint size, unscaled die', (
     tester,
   ) async {
     await pumpGame(
@@ -272,7 +272,7 @@ void main() {
           (p) => p.painter.runtimeType.toString().contains('DiePips'),
         );
     // Painted at exact widget size (no raster scaling = no blur).
-    expect(paint.size, const Size(56, 56));
+    expect(paint.size, const Size(dieSizeDp - 8, dieSizeDp - 8));
     final dieRect = tester.getRect(find.byKey(const ValueKey('roll-die')));
     expect(dieRect.width, closeTo(dieSizeDp, 0.5));
     expect(dieRect.height, closeTo(dieSizeDp, 0.5));
@@ -294,8 +294,8 @@ void main() {
     expect(painter.value, 6);
     expect(painter.muted, isTrue);
     final die = tester.getSize(find.byKey(const ValueKey('roll-die')));
-    expect(die.width, 64);
-    expect(die.height, 64);
+    expect(die.width, dieSizeDp);
+    expect(die.height, dieSizeDp);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
