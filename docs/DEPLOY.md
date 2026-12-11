@@ -185,11 +185,12 @@ Admin:
 
 - AT-40 (ads consent) BLOCKED on G-ADS/G-PRIVACY; ad reporting stays
   "Unavailable" until AdMob + consent exist.
-- Music toggle wired but silent until owner picks a mood (A/B/C) and a
-  CC0 track is added (FR-043 music asset pending).
 - No iOS build (no `ios/` platform folder) — G-IOS decision pending.
 - Private-room online bot seats not offered (bots via Random Match
   only) — G-PLAYER baseline pending signoff.
 - Live AT items needing 2–4 real phones are listed in
-  `docs/acceptance/AT-execution-record.md` §3 — code is mock-tested;
-  live verification is the smoke checklist above.
+  `docs/acceptance/AT-execution-record.md` §3. The server half of the
+  online checklist is automated against the live project by
+  `tool/live_e2e.mjs` — see `docs/LIVE_VERIFICATION_REPORT_2026-12-11.md`.
+- LiveKit voice is configured on the live project (2026-12-11); the
+  two-device listen test is still manual.
