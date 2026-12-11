@@ -133,7 +133,11 @@ void main() {
           await tap(tester, find.byKey(const ValueKey('number-0')));
           final board = tester.getSize(find.byType(BoardView));
           expect(board.width, board.height);
-          expect(board.width, lessThanOrEqualTo(480));
+          // Phones: the board fits the screen width. Wide windows use
+          // the side-by-side layout (owner 2026-12-11), so the board may
+          // exceed the old 480 cap but always fits the window.
+          expect(board.width, lessThanOrEqualTo(size.width));
+          expect(board.height, lessThanOrEqualTo(size.height));
           final die = tester.getSize(find.byKey(const ValueKey('roll-die')));
           expect(die.width, greaterThanOrEqualTo(44));
           expect(die.height, greaterThanOrEqualTo(44));

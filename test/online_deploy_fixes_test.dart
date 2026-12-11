@@ -138,6 +138,16 @@ void main() {
       'XYZ789',
     );
   });
+  test('Web invite link uses the site the player is on', () {
+    final site = Uri.parse('https://ludo-game.vercel.app/some/page?x=1#frag');
+    final link = inviteLinkForCode(' abc123 ', webBase: site);
+    expect(link, 'https://ludo-game.vercel.app/join/ABC123');
+    expect(roomCodeFromLink(Uri.parse(link)), 'ABC123');
+    expect(
+      inviteLinkForCode('ABC123', webBase: Uri.parse('http://localhost:5080/')),
+      'http://localhost:5080/join/ABC123',
+    );
+  });
 
   testWidgets('Lobby copies the invite link and keeps copy-code', (
     tester,

@@ -575,6 +575,7 @@ class PageShell extends StatelessWidget {
     this.actions,
     this.titleWidget,
     this.brand = false,
+    this.maxWidth = 480,
   });
   final String title;
   final Widget child;
@@ -583,12 +584,16 @@ class PageShell extends StatelessWidget {
   final List<Widget>? actions;
   final Widget? titleWidget;
   final bool brand;
+
+  /// Page width cap. Menus and forms stay phone-width (480); the game
+  /// board passes a wider cap so wide windows get a bigger board.
+  final double maxWidth;
   @override
   Widget build(BuildContext context) => ColoredBox(
     color: const Color(0xFF07172E),
     child: Center(
       child: SizedBox(
-        width: 480,
+        width: maxWidth,
         child: Scaffold(
           appBar: AppBar(
             toolbarHeight: brand
@@ -659,7 +664,7 @@ class PageShell extends StatelessWidget {
                       child: Align(
                         alignment: Alignment.topCenter,
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 480),
+                          constraints: BoxConstraints(maxWidth: maxWidth),
                           child: child,
                         ),
                       ),
@@ -682,7 +687,7 @@ class PageShell extends StatelessWidget {
                         child: Align(
                           alignment: Alignment.topCenter,
                           child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 480),
+                            constraints: BoxConstraints(maxWidth: maxWidth),
                             child: child,
                           ),
                         ),

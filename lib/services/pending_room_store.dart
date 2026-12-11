@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 import 'local_match_store.dart';
 
 /// AT-05 pending-room resume: a room code that arrived (deep link) while
@@ -39,16 +41,27 @@ String? roomCodeFromLink(Uri uri) {
   return null;
 }
 
-/// The shareable invite link for a room code (FR-015, AT-05): the
-/// custom-scheme form that [roomCodeFromLink] parses back to the same code.
-/// The code is trimmed and uppercased; a web (`https://…/join/<CODE>`)
-/// link needs the verified domain from G-TECH/G-BACKEND, so it is not
-/// generated here.
-String inviteLinkForCode(String code) => Uri(
-  scheme: 'ludogame',
-  host: 'join',
-  path: '/${code.trim().toUpperCase()}',
-).toString();
+/// The shareable invite link for a room code (FR-015, AT-05), which
+/// [roomCodeFromLink] parses back to the same code. The code is trimmed
+/// and uppercased.
+///
+/// On the web build the link is `https://<this site>/join/<CODE>` (the
+/// site the player is on, e.g. the Vercel deployment), so a friend can
+/// open it in any browser; elsewhere it is the app's custom scheme
+/// `ludogame://join/<CODE>`. [webBase] overrides the page URL in tests.
+String inviteLinkForCode(String code, {Uri? webBase}) {
+  final normalized = code.trim().toUpperCase();
+  final base = webBase ?? (kIsWeb ? Uri.base : null);
+  if (base != null && (base.scheme == 'https' || base.scheme == 'http')) {
+    return Uri(
+      scheme: base.scheme,
+      host: base.host,
+      port: base.hasPort ? base.port : null,
+      path: '/join/$normalized',
+    ).toString();
+  }
+  return Uri(scheme: 'ludogame', host: 'join', path: '/$normalized').toString();
+}
 
 /// Persists one pending room code with [SharedPreferencesAsync], following
 /// the storage pattern in `local_match_store.dart` / `settings_store.dart`

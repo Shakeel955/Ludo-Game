@@ -1243,6 +1243,9 @@ class _GameScreenState extends State<GameScreen>
       child: PageShell(
         title: 'RollDice',
         dark: true,
+        // Gameplay may use wide windows (side-by-side layout); the
+        // results screen stays phone-width.
+        maxWidth: state.phase == TurnPhase.finished ? 480 : 1600,
         leading: IconButton(
           tooltip: 'Back',
           onPressed: state.phase == TurnPhase.finished
@@ -1321,14 +1324,221 @@ class _GameScreenState extends State<GameScreen>
                     final topColors = [PlayerColor.red, PlayerColor.green];
                     final controlsHeight = shortHeight ? 44.0 : 58.0;
                     final fixedHeight =
-                        2 + 14 + 1 + 3 + 2 + 1 + 1 + 2 + 2 +
+                        2 +
+                        14 +
+                        1 +
+                        3 +
+                        2 +
+                        1 +
+                        1 +
+                        2 +
+                        2 +
                         rowHeightFor(topColors) +
                         rowHeightFor([PlayerColor.blue, PlayerColor.yellow]) +
                         controlsHeight;
-                    final boardFit = min(
-                      constraints.maxWidth - sidePad * 2,
-                      constraints.maxHeight - fixedHeight,
+                    final boardFit = max(
+                      0.0,
+                      min(
+                        constraints.maxWidth - sidePad * 2,
+                        constraints.maxHeight - fixedHeight,
+                      ),
                     );
+                    // Fixed-height header: text scale must never change
+                    // the board size below.
+                    final header = SizedBox(
+                      height: 14,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          widget.online != null
+                              ? 'PRIVATE ROOM  •  ${state.mode == MatchMode.sathi ? 'SATHI 2V2' : 'INDIVIDUAL'}'
+                              : state.mode == MatchMode.sathi
+                              ? 'SAME PHONE  •  SATHI 2V2'
+                              : widget.computer
+                              ? 'VS COMPUTER  •  INDIVIDUAL'
+                              : 'SAME PHONE  •  INDIVIDUAL',
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: gold,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1,
+                          ),
+                        ),
+                      ),
+                    );
+                    final headerBar = Center(
+                      child: Container(height: 3, width: 44, color: gold),
+                    );
+                    Widget boardStack(double size) => SizedBox(
+                      width: size,
+                      height: size,
+                      child: Stack(
+                        children: [
+                          BoardView(
+                            key: const ValueKey('ludo-board'),
+                            state: state,
+                            legalTokens: legalTokens,
+                            // FR-043: reduced motion stops the legal-token
+                            // pop; the tokens still grow and glow
+                            // statically so they stay findable.
+                            reducedMotion: _feedback.reduceMotion,
+                            moveAnimation: _moveAnimation,
+                            onMoveAnimationCompleted: _onMoveAnimationCompleted,
+                            onTokenTap: (color, token) =>
+                                _moveToken(color, token, boardVersion),
+                          ),
+                          // Held-pass banner overlays the board top so
+                          // showing it never shifts the board or the die.
+                          if (_heldNext != null)
+                            Align(
+                              alignment: Alignment.topCenter,
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: _heldPassBanner(),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+
+                    // SIDE-BY-SIDE layout for wide, short panes (desktop
+                    // browser windows, phones in landscape; owner
+                    // 2026-12-11: the board was tiny because the rows
+                    // above and below it ate the height). Players sit in
+                    // a column beside their own corner of the board —
+                    // Red/Blue on the left, Green/Yellow on the right —
+                    // and the board takes the full height. Used only
+                    // when it gives a clearly bigger board.
+                    double seatHeight(PlayerColor color) =>
+                        widget.online?.localColor == color ? 178 : 140;
+                    const sideMin = 140.0;
+                    const landscapeChrome = 2.0 + 14 + 1 + 3 + 2 + 2 + 2 + 2;
+                    final landscapeBoard = min(
+                      constraints.maxHeight - landscapeChrome - controlsHeight,
+                      constraints.maxWidth - 2 * sideMin - 8,
+                    );
+                    final tallestColumn =
+                        [
+                              [PlayerColor.red, PlayerColor.blue],
+                              [PlayerColor.green, PlayerColor.yellow],
+                            ]
+                            .map(
+                              (colors) => [
+                                for (final c in colors)
+                                  if (state.players.any((p) => p.color == c))
+                                    seatHeight(c),
+                              ].fold(0.0, (a, b) => a + b + 4),
+                            )
+                            .reduce(max);
+                    if (landscapeBoard >= tallestColumn &&
+                        landscapeBoard > boardFit * 1.1) {
+                      final sideW = min(
+                        230.0,
+                        (constraints.maxWidth - landscapeBoard - 8) / 2 - 6,
+                      );
+                      // Compact seats cap the identity at
+                      // (_paneWidth - 16) / 2 - 76, i.e. sideW - 76 here.
+                      _paneWidth = 2 * sideW + 16;
+                      Widget seat(PlayerColor color, {required bool right}) {
+                        final player = state.players
+                            .where((p) => p.color == color)
+                            .firstOrNull;
+                        if (player == null) return const SizedBox.shrink();
+                        return SizedBox(
+                          height: seatHeight(color),
+                          child: _profile(
+                            player,
+                            bottom: right,
+                            showRollHint: true,
+                            compactSeats: true,
+                            sideSeat: true,
+                          ),
+                        );
+                      }
+
+                      Widget side(
+                        PlayerColor top,
+                        PlayerColor below, {
+                        required bool right,
+                      }) => SizedBox(
+                        width: sideW,
+                        height: landscapeBoard,
+                        child: Column(
+                          crossAxisAlignment: right
+                              ? CrossAxisAlignment.end
+                              : CrossAxisAlignment.start,
+                          children: [
+                            seat(top, right: right),
+                            const Spacer(),
+                            seat(below, right: right),
+                          ],
+                        ),
+                      );
+                      final totalWidth = 2 * sideW + 8 + landscapeBoard;
+                      return SizedBox(
+                        height: constraints.maxHeight,
+                        child: Center(
+                          child: SizedBox(
+                            width: totalWidth,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const SizedBox(height: 2),
+                                header,
+                                const SizedBox(height: 1),
+                                headerBar,
+                                const SizedBox(height: 2),
+                                Row(
+                                  children: [
+                                    side(
+                                      PlayerColor.red,
+                                      PlayerColor.blue,
+                                      right: false,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    boardStack(landscapeBoard),
+                                    const SizedBox(width: 4),
+                                    side(
+                                      PlayerColor.green,
+                                      PlayerColor.yellow,
+                                      right: true,
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                SizedBox(
+                                  height: controlsHeight,
+                                  width: min(
+                                    totalWidth,
+                                    max(landscapeBoard, 360.0),
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.topCenter,
+                                    child: SizedBox(
+                                      width: max(landscapeBoard, 360.0),
+                                      child: _controls(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    // Portrait: the rows hug the board and the whole group
+                    // is centred vertically, so spare height is split
+                    // above and below instead of pooling under the
+                    // controls (owner 2026-12-11).
+                    final topGap = max(
+                      0.0,
+                      (constraints.maxHeight - fixedHeight - boardFit) / 2,
+                    ).floorToDouble();
                     final paneWidth = min(
                       constraints.maxWidth,
                       max(boardFit + sidePad * 2, 360.0),
@@ -1358,139 +1568,59 @@ class _GameScreenState extends State<GameScreen>
                       child: SizedBox(
                         width: paneWidth,
                         child: Stack(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            sidePad,
-                            2,
-                            sidePad,
-                            2,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              // Fixed-height header: text scale must never
-                              // change the board size below.
-                              SizedBox(
-                                height: 14,
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    widget.online != null
-                                        ? 'PRIVATE ROOM  •  ${state.mode == MatchMode.sathi ? 'SATHI 2V2' : 'INDIVIDUAL'}'
-                                        : state.mode == MatchMode.sathi
-                                        ? 'SAME PHONE  •  SATHI 2V2'
-                                        : widget.computer
-                                        ? 'VS COMPUTER  •  INDIVIDUAL'
-                                        : 'SAME PHONE  •  INDIVIDUAL',
-                                    textAlign: TextAlign.center,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: gold,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 1,
-                                    ),
-                                  ),
-                                ),
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                sidePad,
+                                2,
+                                sidePad,
+                                2,
                               ),
-                              const SizedBox(height: 1),
-                              Center(
-                                child: Container(
-                                  height: 3,
-                                  width: 44,
-                                  color: gold,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              SizedBox(height: rowHeightFor(topColors)),
-                              const SizedBox(height: 1),
-                              Expanded(
-                                child: Stack(
-                                  children: [
-                                    Center(
-                                      child: LayoutBuilder(
-                                        builder: (_, boardConstraints) {
-                                          final boardSize = min(
-                                            boardConstraints.maxWidth,
-                                            boardConstraints.maxHeight,
-                                          );
-                                          return SizedBox(
-                                            width: boardSize,
-                                            height: boardSize,
-                                            child: BoardView(
-                                              key: const ValueKey('ludo-board'),
-                                              state: state,
-                                              legalTokens: legalTokens,
-                                              // FR-043: reduced motion stops
-                                              // the legal-token pop; the
-                                              // tokens still grow and glow
-                                              // statically so they stay
-                                              // findable.
-                                              reducedMotion:
-                                                  _feedback.reduceMotion,
-                                              moveAnimation: _moveAnimation,
-                                              onMoveAnimationCompleted:
-                                                  _onMoveAnimationCompleted,
-                                              onTokenTap: (color, token) =>
-                                                  _moveToken(
-                                                    color,
-                                                    token,
-                                                    boardVersion,
-                                                  ),
-                                            ),
-                                          );
-                                        },
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  header,
+                                  const SizedBox(height: 1),
+                                  headerBar,
+                                  const SizedBox(height: 2),
+                                  SizedBox(height: topGap),
+                                  SizedBox(height: rowHeightFor(topColors)),
+                                  const SizedBox(height: 1),
+                                  Center(child: boardStack(boardFit)),
+                                  const SizedBox(height: 1),
+                                  fittedRow([
+                                    PlayerColor.blue,
+                                    PlayerColor.yellow,
+                                  ]),
+                                  // Controls sit BELOW the board in a FIXED-
+                                  // height slot that is ALWAYS present,
+                                  // empty or not, so the board above never
+                                  // resizes when chips/notices appear or
+                                  // disappear. There is NO Pass-to card
+                                  // (owner requirement): turn change shows
+                                  // only in the player rows and die.
+                                  const SizedBox(height: 2),
+                                  SizedBox(
+                                    height: controlsHeight,
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.topCenter,
+                                      child: SizedBox(
+                                        width: paneWidth - sidePad * 2,
+                                        child: _controls(),
                                       ),
                                     ),
-                                    // Held-pass banner overlays the board
-                                    // top so showing it never shifts the
-                                    // board or the die.
-                                    if (_heldNext != null)
-                                      Align(
-                                        alignment: Alignment.topCenter,
-                                        child: Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 8,
-                                          ),
-                                          child: _heldPassBanner(),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 1),
-                              fittedRow([PlayerColor.blue, PlayerColor.yellow]),
-                              // Controls sit BELOW the board in a FIXED-
-                              // height slot that is ALWAYS present,
-                              // empty or not, so the board above never
-                              // resizes when chips/notices appear or
-                              // disappear. There is NO Pass-to card
-                              // (owner requirement): turn change shows
-                              // only in the player rows and die.
-                              const SizedBox(height: 2),
-                              SizedBox(
-                                height: controlsHeight,
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.topCenter,
-                                  child: SizedBox(
-                                    width: paneWidth - sidePad * 2,
-                                    child: _controls(),
                                   ),
-                                ),
+                                ],
                               ),
-                            ],
-                          ),
-                        ),
-                        Positioned(
-                          top: topRowOffset,
-                          left: sidePad,
-                          right: sidePad,
-                          child: fittedRow(topColors),
-                        ),
-                      ],
+                            ),
+                            Positioned(
+                              top: topRowOffset + topGap,
+                              left: sidePad,
+                              right: sidePad,
+                              child: fittedRow(topColors),
+                            ),
+                          ],
                         ),
                       ),
                     );
@@ -1546,6 +1676,9 @@ class _GameScreenState extends State<GameScreen>
     bool showRollHint = false,
     bool compactSeats = false,
     bool shortHeight = false,
+    // Seat in a side column (wide layout): taller status slot, text
+    // aligned away from the board edge toward the avatar.
+    bool sideSeat = false,
   }) {
     RoomMember? member;
     for (final candidate in widget.online?.snapshot.members ?? <RoomMember>[]) {
@@ -1949,18 +2082,23 @@ class _GameScreenState extends State<GameScreen>
           )
         : die;
     final rank = state.ranks.indexOf(player.color);
+    // Status text reads toward its own avatar (owner 2026-12-11: in a
+    // one-seat row it sat at the far edge, under nobody). One-seat rows:
+    // top row (avatar on the left) aligns left, bottom row aligns right.
+    // Compact two-seat rows keep their original alignment.
+    final statusLeft = sideSeat ? !bottom : (compactSeats ? bottom : !bottom);
     // Fixed-height status slot: the text shrinks inside the slot
     // (FittedBox) instead of changing the row height between turns.
     final statusContent = SizedBox(
-      height: compactSeats ? 35 : 43,
+      height: sideSeat ? 54 : (compactSeats ? 35 : 43),
       child: FittedBox(
         fit: BoxFit.scaleDown,
-        alignment: bottom ? Alignment.topLeft : Alignment.topRight,
+        alignment: statusLeft ? Alignment.topLeft : Alignment.topRight,
         child: Padding(
           padding: const EdgeInsets.only(top: 5),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: bottom
+            crossAxisAlignment: statusLeft
                 ? CrossAxisAlignment.start
                 : CrossAxisAlignment.end,
             children: [
@@ -1984,10 +2122,10 @@ class _GameScreenState extends State<GameScreen>
                 rank >= 0
                     ? '${_place(rank + 1)} place • Finished'
                     : '${player.finishedCount}/4 home${active ? ' \u2022 Your turn' : ''}\n${player.hasCaptured ? 'Home unlocked' : '1 kill to unlock Home'}',
-                textAlign: bottom ? TextAlign.left : TextAlign.right,
+                textAlign: statusLeft ? TextAlign.left : TextAlign.right,
                 style: TextStyle(
                   color: const Color(0xFFDFE6F2),
-                  fontSize: compactSeats ? 11 : 13,
+                  fontSize: sideSeat ? 12 : (compactSeats ? 11 : 13),
                   height: compactSeats ? 1.35 : 1.45,
                 ),
               ),
@@ -2110,7 +2248,11 @@ class _GameScreenState extends State<GameScreen>
     }
     final status = Flexible(child: statusContent);
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      // Packed toward the player's corner so the status sits beside the
+      // avatar instead of at the opposite edge.
+      mainAxisAlignment: bottom
+          ? MainAxisAlignment.end
+          : MainAxisAlignment.start,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: bottom
           ? [
